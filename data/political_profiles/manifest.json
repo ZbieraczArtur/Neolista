@@ -1,0 +1,48 @@
+{
+  "version": 3,
+  "defaultMatchingMode": "modern",
+  "exportCodeFormat": "NA3: compressed JSON answer/session payload; NA2 and legacy text codes remain supported",
+  "logoSources": {
+    "users": "images/IUsers",
+    "parties": "images/Partie",
+    "ideologies": "images/Ideologie",
+    "badges": "images/Odznaki"
+  },
+  "files": {
+    "ideologies": [
+      "ideologies_1.json",
+      "ideologies_2.json",
+      "ideologies_3.json",
+      "ideologies_4.json"
+    ],
+    "parties": "parties.json",
+    "users": "users.json",
+    "figures": [
+      "figures-A.json",
+      "figures-B.json",
+      "figures-C.json",
+      "figures-D.json",
+      "figures-E.json",
+      "figures-F.json",
+      "figures-G.json",
+      "figures-H.json",
+      "figures-I.json",
+      "figures-J.json",
+      "figures-K.json",
+      "figures-L.json",
+      "figures-M.json",
+      "figures-N.json",
+      "figures-O.json",
+      "figures-P.json",
+      "figures-R.json",
+      "figures-S.json",
+      "figures-T.json",
+      "figures-U.json",
+      "figures-V.json",
+      "figures-W.json",
+      "figures-X.json",
+      "figures-Y.json",
+      "figures-Z.json"
+    ]
+  }
+}
