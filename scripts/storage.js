@@ -9,7 +9,7 @@ export function makeTier(name, color, index = 0) {
   return { id: `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name, color, index };
 }
 
-export function makeInitialState(profileIds, { title = 'Moja NeoLista', mode = 'standard', filter = createFilter() } = {}) {
+export function makeInitialState(profileIds, { title = 'Moja NeoLista', mode = 'standard', filter = createFilter(), gaussianSpread = 1 } = {}) {
   const tiers = DEFAULT_NAMES.map((name, index) => makeTier(name, DEFAULT_COLORS[index], index));
   const assignments = Object.fromEntries(tiers.map(tier => [tier.id, []]));
   return {
@@ -17,6 +17,7 @@ export function makeInitialState(profileIds, { title = 'Moja NeoLista', mode = '
     rankingId: `r-${Date.now().toString(36)}`,
     title,
     mode,
+    gaussianSpread: Math.min(1.5, Math.max(0.65, Number(gaussianSpread) || 1)),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     tiers,
@@ -47,6 +48,7 @@ export function normalizeState(raw) {
     rankingId: String(raw.rankingId || `r-${Date.now().toString(36)}`),
     title: String(raw.title || 'Moja NeoLista').slice(0, 80),
     mode: raw.mode === 'gaussian' ? 'gaussian' : 'standard',
+    gaussianSpread: Math.min(1.5, Math.max(0.65, Number(raw.gaussianSpread) || 1)),
     tiers,
     assignments: Object.fromEntries(tiers.map(tier => [tier.id, [...new Set(assignments[tier.id])]])),
     participantIds: [...new Set(raw.participantIds.map(String).filter(id => !removedIds.includes(id)))],
