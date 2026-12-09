@@ -30,7 +30,7 @@ globalThis.window = {
   }
 };
 
-const { matchesFilter, profileTags } = await import('../scripts/logic.js');
+const { availableTagFacets, matchesFilter, profileTags } = await import('../scripts/logic.js');
 const { calculateStatistics } = await import('../scripts/statistics.js');
 
 test('Gaussian weights are symmetric and largest in the middle', () => {
@@ -84,10 +84,39 @@ test('filter groups support OR, AND, and an independent category requirement', (
   assert.equal(matchesFilter({ ...profile, tags: ['Europa'] }, { categories: ['figure'], groups, groupJoin: 'or' }), true);
 });
 
+test('facet filters use OR within a category and AND between categories', () => {
+  const filter = {
+    categories: ['figure'], groupJoin: 'and', groups: [
+      { category: 'Rola / urząd', logic: 'or', tags: ['Prezydent', 'Premier'] },
+      { category: 'Narodowość', logic: 'or', tags: ['Amerykańska', 'Polska'] }
+    ]
+  };
+  assert.equal(matchesFilter({ type: 'figure', tags: ['Prezydent', 'Amerykańska'] }, filter), true);
+  assert.equal(matchesFilter({ type: 'figure', tags: ['Premier'] }, filter), false);
+  assert.equal(matchesFilter({ type: 'party', tags: ['Prezydent', 'Amerykańska'] }, filter), false);
+});
+
+test('profile-link markup is excluded from tags and facets follow selected profile types', () => {
+  const originalGroupsFor = window.NeoTagCatalog.groupsFor;
+  window.NeoTagCatalog.groupsFor = type => type === 'party'
+    ? { 'Status organizacyjny': ['Aktywna', 'Rozwiązana'] }
+    : type === 'figure' ? { 'Rola / urząd': ['Prezydent'] } : {};
+  const party = { type: 'party', tags: ['Aktywna', '[[profile:ideology:chrzescijanska_demokracja|Chrześcijańska demokracja]]', '[[profile:ideology:libertarianizm|Libertarianizm]]'] };
+  const figure = { type: 'figure', tags: ['Prezydent'] };
+  const labels = profileTags(party);
+  assert.deepEqual(labels, ['Aktywna']);
+  const partyFacets = availableTagFacets([party, figure], ['party']);
+  assert.deepEqual(partyFacets.map(item => item.name), ['Status organizacyjny']);
+  assert.deepEqual(partyFacets[0].tags, ['Aktywna', 'Rozwiązana']);
+  assert.deepEqual(availableTagFacets([party, figure], ['figure']).map(item => item.name), ['Rola / urząd']);
+  window.NeoTagCatalog.groupsFor = originalGroupsFor;
+});
+
 test('optional year filter matches figure life dates and party activity tags', () => {
   assert.equal(matchesFilter({ type: 'figure', life: [1900, 1970], tags: [] }, { categories: ['figure'], year: '1950', groups: [] }), true);
   assert.equal(matchesFilter({ type: 'figure', life: [1900, 1970], tags: [] }, { categories: ['figure'], year: '1980', groups: [] }), false);
   assert.equal(matchesFilter({ type: 'party', tags: ['Aktywna (2001–2026)'] }, { categories: ['party'], year: '2025', groups: [] }), true);
+  assert.equal(matchesFilter({ type: 'party', tags: [], tagGroups: { 'Status organizacyjny': ['Aktywna (2001–2026)'] } }, { categories: ['party'], year: '2025', groups: [] }), true);
   assert.equal(matchesFilter({ type: 'party', tags: ['Historyczna (1930–1940)'] }, { categories: ['party'], year: '2025', groups: [] }), false);
 });
 
