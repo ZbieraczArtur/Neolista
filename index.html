@@ -26,10 +26,29 @@
     <main>
       <section id="setup-view" class="setup-view">
         <div class="setup-intro">
-          <p class="eyebrow">TIER LIST MAKER</p>
-          <h1>Ułóż własną<br><span>NeoListę.</span></h1>
-          <p class="intro-copy">Wybierz profile, zbuduj kryteria i umieszczaj awatary na poziomach. Twoje rankingi zapisują się w tej przeglądarce.</p>
-          <div class="intro-note"><span aria-hidden="true">✦</span><p><strong>Oparte na twoich ocenach</strong><br>Statystyki pokazują, jak oceniasz tagi przypisane do profili.</p></div>
+          <div id="setup-welcome">
+            <p class="eyebrow">TIER LIST MAKER</p>
+            <h1>Ułóż własną<br><span>NeoListę.</span></h1>
+            <p class="intro-copy">Wybierz profile, zbuduj kryteria i umieszczaj awatary na poziomach. Twoje rankingi zapisują się w tej przeglądarce.</p>
+            <div class="intro-note"><span aria-hidden="true">✦</span><p><strong>Oparte na twoich ocenach</strong><br>Statystyki pokazują, jak oceniasz tagi przypisane do profili.</p></div>
+          </div>
+          <section id="setup-filter-explorer" class="setup-filter-explorer" hidden aria-label="Filtry tagów profili">
+            <div id="setup-facet-list" class="filter-explorer-view">
+              <p class="eyebrow">KROK 2 · FILTRY</p>
+              <h2>Kategorie tagów</h2>
+              <p class="explorer-copy">Wybierz kategorię, aby zobaczyć przypisane do niej tagi. Kategorie zależą od wybranych typów profili.</p>
+              <div id="setup-tag-categories" class="setup-tag-category-list"></div>
+              <button id="setup-clear-tags" class="text-button setup-clear-tags" type="button">Wyczyść filtry tagów i rok</button>
+            </div>
+            <div id="setup-facet-tags" class="filter-explorer-view" hidden>
+              <button id="setup-facet-back" class="text-button facet-back" type="button">← Wszystkie kategorie</button>
+              <p class="eyebrow">TAGI FILTRA</p>
+              <h2 id="setup-facet-title">Tagi</h2>
+              <label class="search-box facet-search"><span aria-hidden="true">⌕</span><input id="setup-tag-search" type="search" placeholder="Szukaj tagu…" aria-label="Szukaj tagu w kategorii"></label>
+              <div id="setup-tag-options" class="setup-tag-options"></div>
+              <div class="year-filter setup-facet-year"><label for="setup-year">Rok lub zakres <span>(opcjonalnie)</span></label><input id="setup-year" class="text-input" inputmode="numeric" placeholder="np. 1950 albo 1900–1950"><small id="setup-year-hint">Daty życia figur i historyczne okresy aktywności.</small></div>
+            </div>
+          </section>
         </div>
         <div class="setup-card panel">
           <div class="section-heading"><div><p class="eyebrow">NOWY RANKING</p><h2>Ustawienia startowe</h2></div><span class="step-pill">01 / 02</span></div>
@@ -39,12 +58,12 @@
           <fieldset class="choice-fieldset">
             <legend>Kategorie profili</legend>
             <div class="category-grid">
-              <label class="category-option"><input type="checkbox" value="party" checked><span class="category-icon">▦</span><span>Partie polityczne</span></label>
-              <label class="category-option"><input type="checkbox" value="ideology" checked><span class="category-icon">◈</span><span>Ideologie i doktryny</span></label>
-              <label class="category-option"><input type="checkbox" value="figure" checked><span class="category-icon">♙</span><span>Figury polityczne</span></label>
-              <label class="category-option"><input type="checkbox" value="user" checked><span class="category-icon">◎</span><span>Użytkownicy</span></label>
+              <label class="category-option"><input type="checkbox" value="party"><span class="category-icon">▦</span><span>Partie polityczne</span></label>
+              <label class="category-option"><input type="checkbox" value="ideology"><span class="category-icon">◈</span><span>Ideologie i doktryny</span></label>
+              <label class="category-option"><input type="checkbox" value="figure"><span class="category-icon">♙</span><span>Figury polityczne</span></label>
+              <label class="category-option"><input type="checkbox" value="user"><span class="category-icon">◎</span><span>Użytkownicy</span></label>
             </div>
-            <p class="field-hint">Możesz połączyć kilka kategorii w jeden ranking.</p>
+            <p class="field-hint">Na początku nie wybrano kategorii. Zaznacz te, które chcesz uwzględnić.</p>
           </fieldset>
 
           <fieldset class="choice-fieldset">
@@ -54,12 +73,6 @@
               <label class="mode-option"><input type="radio" name="setup-mode" value="gaussian"><span><b>Rozkład Gaussa</b><small>Więcej miejsc w środku, mniej na skrajach.</small></span></label>
             </div>
           </fieldset>
-
-          <div class="filter-heading"><div><h3>Filtry profili</h3><p>Grupy łączą się wybranym operatorem.</p></div><button id="setup-clear-filters" class="text-button" type="button">Pokaż wszystkie</button></div>
-          <div class="year-filter"><label for="setup-year">Rok lub zakres lat <span>(opcjonalnie)</span></label><input id="setup-year" class="text-input" inputmode="numeric" placeholder="np. 1950 albo 1900–1950"><small id="setup-year-hint">Dotyczy dat życia figur i okresów aktywności.</small></div>
-          <div class="group-join"><span>Między grupami</span><select id="setup-group-join" class="select-input"><option value="and">AND — każda grupa</option><option value="or">OR — dowolna grupa</option></select></div>
-          <div id="setup-groups" class="filter-groups"></div>
-          <button id="setup-add-group" class="button button-outline button-small" type="button">＋ Dodaj grupę tagów</button>
 
           <div class="setup-footer">
             <div class="profile-count"><span id="setup-count">…</span><small>profili spełnia warunki</small></div>
@@ -74,7 +87,6 @@
           <div class="editor-title"><button id="back-to-setup" class="button button-quiet" type="button" aria-label="Wróć do konfiguracji">←</button><div><p class="eyebrow">AKTYWNY RANKING</p><input id="ranking-title" class="title-input" maxlength="80" value="Moja NeoLista" aria-label="Nazwa rankingu"></div></div>
           <div class="toolbar-actions">
             <label class="mode-switch-label" for="mode-switch">Tryb</label><select id="mode-switch" class="select-input"><option value="standard">Standardowy</option><option value="gaussian">Rozkład Gaussa</option></select>
-            <button id="open-filters" class="button button-outline" type="button">Filtry puli</button>
             <button id="open-settings" class="button button-outline" type="button">Poziomy</button>
             <button id="open-export" class="button button-primary" type="button">Eksport PNG</button>
             <button id="open-save" class="button button-quiet" type="button" aria-label="Zapisywanie i rankingów">⋯</button>
@@ -84,14 +96,18 @@
         <section id="gaussian-panel" class="gaussian-panel panel" hidden aria-label="Wykres rozkładu Gaussa">
           <div class="section-heading compact"><div><p class="eyebrow">POJEMNOŚĆ POZIOMÓW</p><h2>Rozkład uczestników</h2></div><span id="gaussian-total" class="step-pill"></span></div>
           <div id="gaussian-chart" class="gaussian-chart"></div>
-          <div id="capacity-legend" class="capacity-legend"></div>
         </section>
 
         <div class="editor-layout">
           <aside class="pool-panel panel" id="pool-panel" data-drop-target="pool">
             <div class="section-heading compact"><div><p class="eyebrow">DO PRZYPISANIA</p><h2>Dostępne profile</h2></div><span id="pool-count" class="count-badge">0</span></div>
             <label class="search-box"><span aria-hidden="true">⌕</span><input id="pool-search" type="search" placeholder="Szukaj profilu…" aria-label="Szukaj profilu"></label>
-            <div class="pool-controls"><select id="pool-category" class="select-input" aria-label="Filtruj kategorię"><option value="all">Wszystkie kategorie</option><option value="party">Partie</option><option value="ideology">Ideologie</option><option value="figure">Figury</option><option value="user">Użytkownicy</option></select><button id="pool-filter-reset" class="text-button" type="button">Wyczyść</button></div>
+            <div class="pool-controls"><select id="pool-tag-group" class="select-input" aria-label="Wybierz kategorię tagów"><option value="">Wszystkie tagi</option></select><button id="pool-filter-reset" class="text-button" type="button">Wyczyść</button></div>
+            <label id="pool-tag-search-wrap" class="search-box pool-tag-search" hidden><span aria-hidden="true">⌕</span><input id="pool-tag-search" type="search" placeholder="Szukaj tagu…" aria-label="Szukaj tagu w kategorii"></label>
+            <div id="pool-tag-options" class="pool-tag-options" hidden></div>
+            <div id="pool-selected-tags" class="filter-chips pool-selected-tags"></div>
+            <label class="pool-year-filter">Rok lub zakres <span>(opcjonalnie)</span><input id="pool-year" class="text-input" inputmode="numeric" placeholder="np. 1950 albo 1900–1950"><small id="pool-year-hint">Dopasuj daty życia lub aktywności.</small></label>
+            <button id="pool-add-matches" class="button button-outline button-small pool-add-matches" type="button" disabled>Dołącz nowe profile</button>
             <p class="pool-hint">Kliknij awatar, aby wybrać poziom, albo przeciągnij go palcem lub myszą.</p>
             <div id="selected-profile-action" class="selected-profile-action" hidden><span id="selected-profile-name"></span><select id="selected-tier" class="select-input" aria-label="Wybierz poziom"></select><button id="assign-selected" class="button button-primary button-small" type="button">Przypisz</button></div>
             <div id="pool-grid" class="profile-grid"></div>
@@ -136,31 +152,12 @@
     </form>
   </dialog>
 
-  <dialog id="filters-dialog" class="modal-dialog wide-dialog">
-    <form method="dialog" class="modal-content">
-      <div class="modal-heading"><div><p class="eyebrow">ZAWĘŹ PULĘ</p><h2>Filtry dostępnych profili</h2></div><button class="icon-close" value="cancel" aria-label="Zamknij">×</button></div>
-      <p class="modal-copy">Zmiana filtrów ukrywa lub pokazuje profile z puli. Już ocenione profile zostają na swoich poziomach.</p>
-      <div class="category-grid filter-category-grid">
-        <label class="category-option"><input type="checkbox" value="party"><span class="category-icon">▦</span><span>Partie</span></label>
-        <label class="category-option"><input type="checkbox" value="ideology"><span class="category-icon">◈</span><span>Ideologie</span></label>
-        <label class="category-option"><input type="checkbox" value="figure"><span class="category-icon">♙</span><span>Figury</span></label>
-        <label class="category-option"><input type="checkbox" value="user"><span class="category-icon">◎</span><span>Użytkownicy</span></label>
-      </div>
-      <div class="year-filter"><label for="editor-year">Rok lub zakres lat <span>(opcjonalnie)</span></label><input id="editor-year" class="text-input" inputmode="numeric" placeholder="np. 1950 albo 1900–1950"><small id="editor-year-hint"></small></div>
-      <div class="group-join"><span>Między grupami</span><select id="editor-group-join" class="select-input"><option value="and">AND — każda grupa</option><option value="or">OR — dowolna grupa</option></select></div>
-      <div id="editor-groups" class="filter-groups"></div>
-      <button id="editor-add-group" class="button button-outline button-small" type="button">＋ Dodaj grupę tagów</button>
-      <div class="filter-add-row"><span>Możesz rozszerzyć ranking o kolejne pasujące profile.</span><button id="editor-add-matches" class="button button-primary button-small" type="button">Dołącz nowe profile</button></div>
-      <div class="modal-actions"><button id="editor-clear-filters" class="button button-quiet" type="button">Pokaż wszystkie</button><button class="button button-primary" value="close">Gotowe</button></div>
-    </form>
-  </dialog>
-
   <dialog id="details-dialog" class="modal-dialog profile-dialog"><form method="dialog" class="modal-content"><button class="icon-close float-close" value="close" aria-label="Zamknij">×</button><div id="profile-details"></div></form></dialog>
 
   <dialog id="export-dialog" class="modal-dialog wide-dialog">
     <form method="dialog" class="modal-content">
       <div class="modal-heading"><div><p class="eyebrow">GOTOWY OBRAZ</p><h2>Eksportuj NeoListę</h2></div><button class="icon-close" value="cancel" aria-label="Zamknij">×</button></div>
-      <div class="export-controls"><label>Format<select id="export-size" class="select-input"><option value="1920x1080">1920 × 1080 · 16:9</option><option value="1080x1080">1080 × 1080 · 1:1</option><option value="1080x1350">1080 × 1350 · 4:5</option><option value="1080x1920">1080 × 1920 · 9:16</option><option value="2560x1440">2560 × 1440 · QHD</option></select></label><label class="check-option"><input id="export-names" type="checkbox" checked> Pokaż nazwy profili</label><label class="check-option"><input id="export-date" type="checkbox" checked> Dodaj datę</label></div>
+      <div class="export-controls"><label>Format<select id="export-size" class="select-input"><option value="1920x1080">1920 × 1080 · 16:9</option><option value="1080x1080">1080 × 1080 · 1:1</option><option value="1080x1350">1080 × 1350 · 4:5</option><option value="1080x1920">1080 × 1920 · 9:16</option><option value="2560x1440">2560 × 1440 · QHD</option></select></label><label class="check-option"><input id="export-names" type="checkbox" checked> Pokaż nazwy profili</label><label class="check-option"><input id="export-date" type="checkbox" checked> Dodaj datę</label><label class="check-option"><input id="export-gaussian" type="checkbox"> Pokaż rozkład Gaussa</label></div>
       <div class="export-preview-wrap"><canvas id="export-canvas" aria-label="Podgląd obrazu PNG"></canvas></div>
       <p id="export-status" class="inline-message" role="status" aria-live="polite"></p>
       <div class="modal-actions"><button id="copy-export" class="button button-outline" type="button">Kopiuj obraz</button><button id="download-export" class="button button-primary" type="button">Pobierz PNG</button></div>
