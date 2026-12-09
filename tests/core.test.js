@@ -43,6 +43,18 @@ test('Gaussian weights are symmetric and largest in the middle', () => {
   }
 });
 
+test('Gaussian spread presets narrow or flatten the curve symmetrically', () => {
+  const narrow = gaussianWeights(7, 0.65);
+  const balanced = gaussianWeights(7, 1);
+  const wide = gaussianWeights(7, 1.5);
+  assert.ok(narrow[0] < balanced[0]);
+  assert.ok(wide[0] > balanced[0]);
+  for (const weights of [narrow, balanced, wide]) {
+    assert.ok(Math.abs(weights[0] - weights[6]) < 1e-12);
+    assert.equal(Math.max(...weights), weights[3]);
+  }
+});
+
 test('integer Gaussian capacities sum exactly for small and large inputs', () => {
   for (let levels = 3; levels <= 12; levels++) {
     for (let total = 0; total <= 437; total++) {
@@ -65,6 +77,24 @@ test('occupied Gaussian tiers stay within their capacities after a participant i
     const capacities = calculateCapacities(example.total, example.levels, example.occupied);
     assert.equal(capacities.reduce((sum, value) => sum + value, 0), example.total);
     example.occupied.forEach((value, index) => assert.ok(capacities[index] >= value));
+  }
+});
+
+test('capacity recalculation for every spread preset preserves occupied slots and total capacity', () => {
+  for (let levels = 3; levels <= 12; levels++) {
+    for (const spread of [0.65, 1, 1.5]) {
+      for (let total = 0; total <= 160; total += 8) {
+        let remaining = total;
+        const occupied = Array.from({ length: levels }, (_, index) => {
+          const value = Math.min(remaining, (index * 5 + levels) % 7);
+          remaining -= value;
+          return value;
+        });
+        const capacities = calculateCapacities(total, levels, occupied, spread);
+        assert.equal(capacities.reduce((sum, value) => sum + value, 0), total);
+        occupied.forEach((value, index) => assert.ok(capacities[index] >= value));
+      }
+    }
   }
 });
 
@@ -94,6 +124,20 @@ test('facet filters use OR within a category and AND between categories', () => 
   assert.equal(matchesFilter({ type: 'figure', tags: ['Prezydent', 'Amerykańska'] }, filter), true);
   assert.equal(matchesFilter({ type: 'figure', tags: ['Premier'] }, filter), false);
   assert.equal(matchesFilter({ type: 'party', tags: ['Prezydent', 'Amerykańska'] }, filter), false);
+});
+
+test('selected-tag OR/AND mode applies across tags and categories, while empty filters match all', () => {
+  const groups = [
+    { category: 'Region', tags: ['Europa', 'Azja'] },
+    { category: 'Nurt', tags: ['Liberalizm', 'Socjalizm'] }
+  ];
+  const europeLiberal = { type: 'figure', tags: ['Europa', 'Liberalizm'] };
+  const allChosen = { type: 'figure', tags: ['Europa', 'Azja', 'Liberalizm', 'Socjalizm'] };
+  assert.equal(matchesFilter(europeLiberal, { categories: ['figure'], groups, tagLogic: 'or' }), true);
+  assert.equal(matchesFilter(europeLiberal, { categories: ['figure'], groups, tagLogic: 'and' }), false);
+  assert.equal(matchesFilter(allChosen, { categories: ['figure'], groups, tagLogic: 'and' }), true);
+  assert.equal(matchesFilter(europeLiberal, { categories: ['figure'], groups: [{ category: 'Region', tags: [] }], tagLogic: 'and' }), true);
+  assert.equal(matchesFilter(europeLiberal, { categories: ['figure'], groups: [], tagLogic: 'and' }), true);
 });
 
 test('profile-link markup is excluded from tags and facets follow selected profile types', () => {
