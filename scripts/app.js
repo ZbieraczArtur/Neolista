@@ -8,6 +8,8 @@ import { canvasBlob, renderExport } from './exporter.js';
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const profilesById = new Map();
+const profileSearchCache = new WeakMap();
+const polishCollator = new Intl.Collator('pl', { sensitivity: 'base' });
 let profiles = [];
 let state = null;
 let setupFilter = createFilter();
@@ -20,6 +22,7 @@ let exportRevision = 0;
 let suppressCardClickUntil = 0;
 let dragAutoScrollFrame = 0;
 let drag = null;
+let lastStatsSignature = '';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
@@ -101,6 +104,25 @@ function makeProfileCard(profile, { tierId = '', trash = false } = {}) {
     actions.append(restore, remove); card.append(actions);
   }
   return card;
+}
+
+function reconcileProfileCards(root, items, { tierId = '', trash = false } = {}) {
+  const existing = new Map([...root.children].filter(card => card.matches('.profile-card')).map(card => [card.dataset.profileId, card]));
+  const desired = [];
+  for (const profile of items) {
+    let card = existing.get(profile.id);
+    if (!card) card = makeProfileCard(profile, { tierId, trash });
+    existing.delete(profile.id);
+    card.classList.toggle('selected', selectedProfileId === profile.id);
+    if (tierId) { card.dataset.tierId = tierId; card.dataset.dropTarget = `tier:${tierId}`; }
+    else { delete card.dataset.tierId; delete card.dataset.dropTarget; }
+    desired.push(card);
+  }
+  existing.forEach(card => card.remove());
+  desired.forEach((card, index) => {
+    const current = root.children[index];
+    if (current !== card) root.insertBefore(card, current || null);
+  });
 }
 
 function selectedCategories(container) { return $$('input[type="checkbox"]', container).filter(input => input.checked).map(input => input.value); }
@@ -290,14 +312,18 @@ function showSetup() {
   }
 }
 
-function getVisiblePoolProfiles() {
-  const assigned = assignedIds();
+function getVisiblePoolProfiles(assigned = assignedIds(), removed = new Set(state.removedIds), trashed = new Set(state.trashIds)) {
   const search = cleanText(state.poolSearch);
-  return (state.participantIds || []).filter(id => !state.removedIds.includes(id) && !state.trashIds.includes(id) && !assigned.has(id))
+  return (state.participantIds || []).filter(id => !removed.has(id) && !trashed.has(id) && !assigned.has(id))
     .map(id => profilesById.get(id)).filter(Boolean)
     .filter(profile => matchesFilter(profile, state.poolFilters))
-    .filter(profile => !search || profileSearchText(profile).includes(search))
-    .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+    .filter(profile => {
+      if (!search) return true;
+      let text = profileSearchCache.get(profile);
+      if (!text) { text = profileSearchText(profile); profileSearchCache.set(profile, text); }
+      return text.includes(search);
+    })
+    .sort((a, b) => polishCollator.compare(a.name, b.name));
 }
 
 function renderPoolTagOptions() {
@@ -354,10 +380,13 @@ function renderPoolTagFilter() {
 
 function renderPool() {
   const grid = $('#pool-grid');
-  const visible = getVisiblePoolProfiles();
-  const unassignedCount = (state.participantIds || []).filter(id => !state.removedIds.includes(id) && !state.trashIds.includes(id) && !assignedIds().has(id)).length;
+  const assigned = assignedIds();
+  const removed = new Set(state.removedIds);
+  const trashed = new Set(state.trashIds);
+  const visible = getVisiblePoolProfiles(assigned, removed, trashed);
+  const unassignedCount = (state.participantIds || []).filter(id => !removed.has(id) && !trashed.has(id) && !assigned.has(id)).length;
   $('#pool-count').textContent = visible.length === unassignedCount ? String(visible.length) : `${visible.length}/${unassignedCount}`;
-  grid.replaceChildren(...visible.map(profile => makeProfileCard(profile)));
+  reconcileProfileCards(grid, visible);
   $('#pool-empty').hidden = visible.length > 0;
   const hasPoolCriteria = !!state.poolSearch || !!state.poolFilters.year || (state.poolFilters.groups || []).some(group => (group.tags || []).length);
   $('#pool-empty-message').textContent = unassignedCount ? 'Brak profili spełniających filtry.' : 'Wszystkie profile są już przypisane lub przeniesione do kosza.';
@@ -381,22 +410,35 @@ function renderPool() {
 }
 
 function renderTierList() {
-  const root = $('#tiers-list'); root.replaceChildren();
+  const root = $('#tiers-list');
   const capacities = getCapacityList();
+  const existingRows = new Map($$('.tier-row', root).map(row => [row.dataset.tierId, row]));
+  const orderedRows = [];
   state.tiers.forEach((tier, index) => {
-    const row = document.createElement('article'); row.className = 'tier-row'; row.style.setProperty('--tier-color', tier.color); row.dataset.tierId = tier.id;
-    const label = document.createElement('div'); label.className = 'tier-label';
-    const name = document.createElement('strong'); name.textContent = tier.name;
-    const count = document.createElement('small'); count.textContent = `${(state.assignments[tier.id] || []).length} profili`;
-    const limit = document.createElement('em'); limit.textContent = state.mode === 'gaussian' ? `max ${capacities[index]}` : 'bez limitu';
-    label.append(name, count, limit);
-    const zone = document.createElement('div'); zone.className = 'tier-dropzone'; zone.dataset.dropTarget = `tier:${tier.id}`; zone.setAttribute('aria-label', `Poziom ${tier.name}`);
-    (state.assignments[tier.id] || []).forEach(id => {
-      const profile = profilesById.get(id);
-      if (profile) zone.append(makeProfileCard(profile, { tierId: tier.id }));
-    });
-    row.append(label, zone); root.append(row);
+    let row = existingRows.get(tier.id);
+    if (!row) {
+      row = document.createElement('article'); row.className = 'tier-row';
+      const label = document.createElement('div'); label.className = 'tier-label';
+      const name = document.createElement('strong');
+      const count = document.createElement('small');
+      const limit = document.createElement('em');
+      label.append(name, count, limit);
+      const zone = document.createElement('div'); zone.className = 'tier-dropzone';
+      row.append(label, zone);
+    }
+    existingRows.delete(tier.id);
+    row.style.setProperty('--tier-color', tier.color); row.dataset.tierId = tier.id;
+    $('.tier-label strong', row).textContent = tier.name;
+    $('.tier-label small', row).textContent = `${(state.assignments[tier.id] || []).length} profili`;
+    $('.tier-label em', row).textContent = state.mode === 'gaussian' ? `max ${capacities[index]}` : 'bez limitu';
+    const zone = $('.tier-dropzone', row);
+    zone.dataset.dropTarget = `tier:${tier.id}`; zone.setAttribute('aria-label', `Poziom ${tier.name}`);
+    const tierProfiles = (state.assignments[tier.id] || []).map(id => profilesById.get(id)).filter(Boolean);
+    reconcileProfileCards(zone, tierProfiles, { tierId: tier.id });
+    orderedRows.push(row);
   });
+  existingRows.forEach(row => row.remove());
+  orderedRows.forEach((row, index) => { if (root.children[index] !== row) root.insertBefore(row, root.children[index] || null); });
   const totalRanked = assignedEntries().length;
   $('#ranked-count').textContent = `${totalRanked} ocenionych`;
 }
@@ -538,6 +580,8 @@ function renderGaussian() {
 }
 
 function renderStats() {
+  const signature = JSON.stringify(state.tiers.map(tier => [tier.id, tier.name, state.assignments[tier.id] || []]));
+  if (signature === lastStatsSignature) return;
   const result = calculateStatistics(profilesById, state.tiers, state.assignments);
   $('#stats-summary').innerHTML = `<div class="stat-tile"><strong>${result.evaluated.length}</strong><small>ocenionych profili</small></div><div class="stat-tile"><strong>${result.tags.length}</strong><small>tagów w analizie</small></div>`;
   const renderList = (container, rows) => {
@@ -572,12 +616,13 @@ function renderStats() {
   if (!result.evaluated.length) insight.textContent = 'Wnioski pojawią się po umieszczeniu profili na poziomach.';
   else if (!result.highest || !result.lowest) insight.textContent = 'Do ostrożniejszego podsumowania potrzeba tagów występujących przy co najmniej dwóch ocenionych profilach. Kategorie mogą się nakładać.';
   else insight.textContent = `W ocenionych profilach najwyższą średnią ma „${result.highest.tag}” (${result.highest.average.toFixed(2)}, n=${result.highest.count}), a najniższą „${result.lowest.tag}” (${result.lowest.average.toFixed(2)}, n=${result.lowest.count}). Jeden profil może wpływać na kilka tagów.`;
+  lastStatsSignature = signature;
 }
 
 function renderTrash() {
   const trashProfiles = state.trashIds.map(id => profilesById.get(id)).filter(Boolean);
   $('#trash-count').textContent = String(trashProfiles.length);
-  $('#trash-grid').replaceChildren(...trashProfiles.map(profile => makeProfileCard(profile, { trash: true })));
+  reconcileProfileCards($('#trash-grid'), trashProfiles, { trash: true });
   $('#restore-all').disabled = !trashProfiles.length;
 }
 
