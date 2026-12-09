@@ -20,8 +20,16 @@ test('setup starts with no categories selected and uses facet filters', async ()
   assert.ok(categoryInputs.every(attributes => !/\bchecked\b/.test(attributes)));
   assert.match(html, /id="setup-tag-categories"/);
   assert.match(html, /id="setup-tag-options"/);
+  assert.match(html, /id="setup-tag-logic"/);
+  assert.match(html, /id="setup-clear-empty"/);
   assert.match(html, /id="pool-tag-group"/);
+  assert.match(html, /id="pool-tag-logic"/);
+  assert.match(html, /id="pool-empty-reset"/);
+  assert.match(html, /id="gaussian-spread"/);
   assert.match(html, /id="export-gaussian"[^>]*>/);
   assert.doesNotMatch(html, /Dodaj grupę tagów|id="setup-add-group"|id="editor-add-group"/);
-  assert.match(await readFile(new URL('../styles.css', import.meta.url), 'utf8'), /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+  assert.match(css, /\.gaussian-bin-profiles\s*\{[^}]*display:grid/);
+  assert.doesNotMatch(css, /gaussian-bin-avatars/);
 });
