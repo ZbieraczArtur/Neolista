@@ -33,6 +33,15 @@
             <div class="intro-note"><span aria-hidden="true">✦</span><p><strong>Oparte na twoich ocenach</strong><br>Statystyki pokazują, jak oceniasz tagi przypisane do profili.</p></div>
           </div>
           <section id="setup-filter-explorer" class="setup-filter-explorer" hidden aria-label="Filtry tagów profili">
+            <div class="filter-logic-control">
+              <label for="setup-tag-logic">Łączenie wybranych tagów</label>
+              <select id="setup-tag-logic" class="select-input"><option value="or">OR · co najmniej jeden</option><option value="and">AND · wszystkie</option></select>
+              <small id="setup-tag-logic-help">OR: pasuje profil z dowolnym wybranym tagiem, także z innej kategorii.</small>
+            </div>
+            <div id="setup-no-matches" class="no-match-notice" role="status" aria-live="polite" hidden>
+              <div><strong>Brak dopasowań</strong><span>Te kryteria nie pasują do żadnego profilu.</span></div>
+              <button id="setup-clear-empty" class="button button-outline button-small" type="button">Wyczyść filtry</button>
+            </div>
             <div id="setup-facet-list" class="filter-explorer-view">
               <p class="eyebrow">KROK 2 · FILTRY</p>
               <h2>Kategorie tagów</h2>
@@ -94,7 +103,8 @@
         </div>
 
         <section id="gaussian-panel" class="gaussian-panel panel" hidden aria-label="Wykres rozkładu Gaussa">
-          <div class="section-heading compact"><div><p class="eyebrow">POJEMNOŚĆ POZIOMÓW</p><h2>Rozkład uczestników</h2></div><span id="gaussian-total" class="step-pill"></span></div>
+          <div class="section-heading compact"><div><p class="eyebrow">POJEMNOŚĆ POZIOMÓW</p><h2>Rozkład uczestników</h2></div><div class="gaussian-controls"><label for="gaussian-spread">Kształt</label><select id="gaussian-spread" class="select-input"><option value="0.75">Węższy</option><option value="1" selected>Umiarkowany</option><option value="1.35">Szerszy</option></select><span id="gaussian-total" class="step-pill"></span></div></div>
+          <p id="gaussian-spread-note" class="gaussian-spread-note">Zmiana kształtu nie przenosi przypisanych profili.</p>
           <div id="gaussian-chart" class="gaussian-chart"></div>
         </section>
 
@@ -106,12 +116,13 @@
             <label id="pool-tag-search-wrap" class="search-box pool-tag-search" hidden><span aria-hidden="true">⌕</span><input id="pool-tag-search" type="search" placeholder="Szukaj tagu…" aria-label="Szukaj tagu w kategorii"></label>
             <div id="pool-tag-options" class="pool-tag-options" hidden></div>
             <div id="pool-selected-tags" class="filter-chips pool-selected-tags"></div>
+            <label class="pool-logic-control" for="pool-tag-logic"><span>Łączenie tagów</span><select id="pool-tag-logic" class="select-input"><option value="or">OR · co najmniej jeden</option><option value="and">AND · wszystkie</option></select><small id="pool-tag-logic-help">OR: pasuje dowolny wybrany tag.</small></label>
             <label class="pool-year-filter">Rok lub zakres <span>(opcjonalnie)</span><input id="pool-year" class="text-input" inputmode="numeric" placeholder="np. 1950 albo 1900–1950"><small id="pool-year-hint">Dopasuj daty życia lub aktywności.</small></label>
             <button id="pool-add-matches" class="button button-outline button-small pool-add-matches" type="button" disabled>Dołącz nowe profile</button>
             <p class="pool-hint">Kliknij awatar, aby wybrać poziom, albo przeciągnij go palcem lub myszą.</p>
             <div id="selected-profile-action" class="selected-profile-action" hidden><span id="selected-profile-name"></span><select id="selected-tier" class="select-input" aria-label="Wybierz poziom"></select><button id="assign-selected" class="button button-primary button-small" type="button">Przypisz</button></div>
             <div id="pool-grid" class="profile-grid"></div>
-            <p id="pool-empty" class="empty-state" hidden>Brak profili dla tych filtrów.</p>
+            <div id="pool-empty" class="empty-state" role="status" hidden><span id="pool-empty-message">Brak profili spełniających filtry.</span><button id="pool-empty-reset" class="button button-outline button-small" type="button" hidden>Wyczyść filtry</button></div>
           </aside>
 
           <section class="tiers-panel" aria-label="Poziomy rankingu">
