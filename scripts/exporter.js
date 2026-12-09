@@ -174,9 +174,9 @@ async function drawGaussian(context, state, profilesById, x, y, width, height, p
 
   const plotLeft = x + px(15), plotRight = x + width - px(15), plotTop = y + px(43), plotBase = y + px(103);
   const plotWidth = plotRight - plotLeft, step = plotWidth / state.tiers.length;
-  const weights = gaussianWeights(state.tiers.length), maxWeight = Math.max(...weights, 1);
+  const weights = gaussianWeights(state.tiers.length, state.gaussianSpread), maxWeight = Math.max(...weights, 1);
   const counts = state.tiers.map(tier => (state.assignments[tier.id] || []).length);
-  const capacities = calculateCapacities(total, state.tiers.length, counts);
+  const capacities = calculateCapacities(total, state.tiers.length, counts, state.gaussianSpread);
   state.tiers.forEach((tier, index) => {
     const color = /^#[0-9a-f]{6}$/i.test(tier.color) ? tier.color : '#9da8b8';
     context.fillStyle = color; context.globalAlpha = .12;
