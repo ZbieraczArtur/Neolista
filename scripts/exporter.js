@@ -15,6 +15,43 @@ function loadImage(url) {
   return task;
 }
 
+async function preloadImages(profiles, concurrency = 10) {
+  const urls = [...new Set(profiles.map(profile => profile.logo).filter(Boolean))];
+  const images = new Map();
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, urls.length) }, async () => {
+    while (cursor < urls.length) {
+      const url = urls[cursor++];
+      images.set(url, await loadImage(url));
+    }
+  });
+  await Promise.all(workers);
+  return images;
+}
+
+function fitGaussianLayout(state, cardsByTier, width, maxHeight, names, px) {
+  const plotWidth = width - px(30);
+  const tierWidth = plotWidth / state.tiers.length;
+  const horizontalPadding = Math.max(3, px(6));
+  const gap = Math.max(1, px(4));
+  const labelHeight = names ? Math.max(5, px(10)) : 0;
+  const labelGap = names ? Math.max(1, px(2)) : gap;
+  const maxSize = Math.max(4, Math.min(px(22), Math.floor((tierWidth - horizontalPadding * 2) / 3)));
+  for (let size = maxSize; size >= 4; size--) {
+    const columns = Array.from({ length: state.tiers.length }, () => Math.max(1, Math.floor((tierWidth - horizontalPadding * 2 + gap) / (size + gap))));
+    const rows = cardsByTier.map((items, index) => Math.ceil(items.length / columns[index]));
+    const cellHeight = size + labelHeight + labelGap;
+    const maxRows = Math.max(1, ...rows);
+    const height = px(147) + maxRows * cellHeight + px(12);
+    if (height <= maxHeight) return { height, avatarSize: size, columns, horizontalPadding, gap, labelHeight, labelGap, cellHeight };
+  }
+  const size = 4;
+  const columns = Array.from({ length: state.tiers.length }, () => Math.max(1, Math.floor((tierWidth - horizontalPadding * 2 + gap) / (size + gap))));
+  const rows = cardsByTier.map((items, index) => Math.ceil(items.length / columns[index]));
+  const cellHeight = size + labelHeight + labelGap;
+  return { height: px(147) + Math.max(1, ...rows) * cellHeight + px(12), avatarSize: size, columns, horizontalPadding, gap, labelHeight, labelGap, cellHeight };
+}
+
 function roundedRect(ctx, x, y, width, height, radius) {
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, radius);
@@ -46,29 +83,36 @@ export async function renderExport(canvas, state, profilesById, { width, height,
   const gap = Math.max(2, px(10));
   const availableWidth = width - padding * 2 - tierLabelWidth - gap * 2;
   const gaussianIncluded = showGaussian && state.mode === 'gaussian';
-  const gaussianHeight = gaussianIncluded ? px(194) : 0;
-  const availableHeight = height - titleHeight - footerHeight - padding - gaussianHeight - (gaussianIncluded ? gap : 0) - gap * (state.tiers.length - 1);
   const cardsByTier = state.tiers.map(tier => (state.assignments[tier.id] || []).map(id => profilesById.get(id)).filter(Boolean));
+  const total = cardsByTier.reduce((sum, items) => sum + items.length, 0);
+  const topStart = padding + titleHeight;
+  const gaussianSpace = Math.max(0, height - topStart - footerHeight - padding - gap);
+  const gaussianLayout = gaussianIncluded ? fitGaussianLayout(state, cardsByTier, width - padding * 2, gaussianSpace, names, px) : null;
+  const gaussianHeight = gaussianLayout?.height || 0;
+  const availableHeight = gaussianIncluded ? 0 : height - titleHeight - footerHeight - padding - gap * (state.tiers.length - 1);
   let plan = null;
-  for (let size = Math.min(px(112), 128); size >= Math.max(17, px(23)); size -= 1) {
-    const labelHeight = names ? Math.max(11, Math.round(size * .32)) : 0;
-    const cellWidth = size + Math.max(4, Math.round(size * .16));
-    const cellHeight = size + labelHeight + Math.max(5, Math.round(size * .18));
-    const columns = Math.max(1, Math.floor(availableWidth / cellWidth));
-    const rowsByTier = cardsByTier.map(items => Math.max(1, Math.ceil(items.length / columns)));
-    const tierHeights = rowsByTier.map(rows => Math.max(px(58), rows * cellHeight + gap));
-    const neededHeight = tierHeights.reduce((sum, item) => sum + item, 0);
-    if (neededHeight <= availableHeight) { plan = { size, labelHeight, cellWidth, cellHeight, columns, rowsByTier, tierHeights }; break; }
+  if (!gaussianIncluded) {
+    for (let size = Math.min(px(112), 128); size >= Math.max(17, px(23)); size -= 1) {
+      const labelHeight = names ? Math.max(11, Math.round(size * .32)) : 0;
+      const cellWidth = size + Math.max(4, Math.round(size * .16));
+      const cellHeight = size + labelHeight + Math.max(5, Math.round(size * .18));
+      const columns = Math.max(1, Math.floor(availableWidth / cellWidth));
+      const rowsByTier = cardsByTier.map(items => Math.max(1, Math.ceil(items.length / columns)));
+      const tierHeights = rowsByTier.map(rows => Math.max(px(58), rows * cellHeight + gap));
+      const neededHeight = tierHeights.reduce((sum, item) => sum + item, 0);
+      if (neededHeight <= availableHeight) { plan = { size, labelHeight, cellWidth, cellHeight, columns, rowsByTier, tierHeights }; break; }
+    }
+    if (!plan) {
+      const size = Math.max(17, px(20));
+      const labelHeight = names ? Math.max(9, Math.round(size * .3)) : 0;
+      const cellWidth = size + 4;
+      const cellHeight = size + labelHeight + 4;
+      const columns = Math.max(1, Math.floor(availableWidth / cellWidth));
+      const rowsByTier = cardsByTier.map(items => Math.max(1, Math.ceil(items.length / columns)));
+      plan = { size, labelHeight, cellWidth, cellHeight, columns, rowsByTier, tierHeights: rowsByTier.map(rows => Math.max(px(48), rows * cellHeight + 3)) };
+    }
   }
-  if (!plan) {
-    const size = Math.max(17, px(20));
-    const labelHeight = names ? Math.max(9, Math.round(size * .3)) : 0;
-    const cellWidth = size + 4;
-    const cellHeight = size + labelHeight + 4;
-    const columns = Math.max(1, Math.floor(availableWidth / cellWidth));
-    const rowsByTier = cardsByTier.map(items => Math.max(1, Math.ceil(items.length / columns)));
-    plan = { size, labelHeight, cellWidth, cellHeight, columns, rowsByTier, tierHeights: rowsByTier.map(rows => Math.max(px(48), rows * cellHeight + 3)) };
-  }
+  const imageMap = await preloadImages(cardsByTier.flat());
 
   context.fillStyle = '#11151e';
   context.fillRect(0, 0, width, height);
@@ -85,7 +129,6 @@ export async function renderExport(canvas, state, profilesById, { width, height,
   context.fillStyle = '#b2bdca';
   context.font = `600 ${px(20)}px Segoe UI, sans-serif`;
   context.fillText(String(state.title || 'Mój ranking').slice(0, 80), padding + px(18), padding + px(45));
-  const total = cardsByTier.reduce((sum, items) => sum + items.length, 0);
   context.textAlign = 'right';
   context.fillStyle = '#9ca7b7';
   context.font = `600 ${px(14)}px Segoe UI, sans-serif`;
@@ -94,10 +137,10 @@ export async function renderExport(canvas, state, profilesById, { width, height,
 
   let top = padding + titleHeight;
   if (gaussianIncluded) {
-    await drawGaussian(context, state, profilesById, padding, top, width - padding * 2, gaussianHeight, px, loadImage);
+    drawGaussian(context, state, cardsByTier, padding, top, width - padding * 2, gaussianLayout, px, imageMap, names);
     top += gaussianHeight + gap;
   }
-  for (let tierIndex = 0; tierIndex < state.tiers.length; tierIndex++) {
+  if (!gaussianIncluded) for (let tierIndex = 0; tierIndex < state.tiers.length; tierIndex++) {
     const tier = state.tiers[tierIndex];
     const items = cardsByTier[tierIndex];
     const tierHeight = plan.tierHeights[tierIndex];
@@ -121,7 +164,7 @@ export async function renderExport(canvas, state, profilesById, { width, height,
     const cardsX = left + tierLabelWidth + gap;
     for (let index = 0; index < items.length; index++) {
       const profile = items[index];
-      const image = await loadImage(profile.logo);
+      const image = imageMap.get(profile.logo) || null;
       const column = index % plan.columns;
       const row = Math.floor(index / plan.columns);
       const x = cardsX + column * plan.cellWidth;
@@ -159,7 +202,8 @@ export async function renderExport(canvas, state, profilesById, { width, height,
   return { width, height, profileCount: total, gaussianIncluded };
 }
 
-async function drawGaussian(context, state, profilesById, x, y, width, height, px, imageLoader) {
+function drawGaussian(context, state, cardsByTier, x, y, width, layout, px, imageMap, names) {
+  const { height, avatarSize, columns, horizontalPadding, gap, labelHeight, cellHeight } = layout;
   context.fillStyle = '#171e2a';
   roundedRect(context, x, y, width, height, px(13)); context.fill();
   context.strokeStyle = '#303a4a'; context.lineWidth = Math.max(1, px(1));
@@ -175,17 +219,18 @@ async function drawGaussian(context, state, profilesById, x, y, width, height, p
   const plotLeft = x + px(15), plotRight = x + width - px(15), plotTop = y + px(43), plotBase = y + px(103);
   const plotWidth = plotRight - plotLeft, step = plotWidth / state.tiers.length;
   const weights = gaussianWeights(state.tiers.length, state.gaussianSpread), maxWeight = Math.max(...weights, 1);
-  const counts = state.tiers.map(tier => (state.assignments[tier.id] || []).length);
+  const counts = cardsByTier.map(items => items.length);
   const capacities = calculateCapacities(total, state.tiers.length, counts, state.gaussianSpread);
   state.tiers.forEach((tier, index) => {
     const color = /^#[0-9a-f]{6}$/i.test(tier.color) ? tier.color : '#9da8b8';
-    context.fillStyle = color; context.globalAlpha = .12;
-    context.fillRect(plotLeft + index * step, plotTop, step, plotBase - plotTop);
+    context.fillStyle = color; context.globalAlpha = .075;
+    context.fillRect(plotLeft + index * step, y + px(108), step, height - px(116));
     context.globalAlpha = 1;
     context.strokeStyle = color; context.globalAlpha = .3; context.lineWidth = Math.max(1, px(1));
-    context.beginPath(); context.moveTo(plotLeft + index * step, plotTop); context.lineTo(plotLeft + index * step, plotBase); context.stroke();
+    context.beginPath(); context.moveTo(plotLeft + index * step, plotTop + px(8)); context.lineTo(plotLeft + index * step, y + height - px(8)); context.stroke();
     context.globalAlpha = 1;
   });
+  context.beginPath(); context.moveTo(plotRight, plotTop + px(8)); context.lineTo(plotRight, y + height - px(8)); context.strokeStyle = '#536071'; context.globalAlpha = .45; context.stroke(); context.globalAlpha = 1;
   context.beginPath();
   for (let sample = 0; sample <= 80; sample++) {
     const position = sample / 80;
@@ -198,10 +243,9 @@ async function drawGaussian(context, state, profilesById, x, y, width, height, p
   }
   context.strokeStyle = '#a4edcf'; context.lineWidth = Math.max(2, px(3)); context.lineCap = 'round'; context.stroke();
 
-  const avatarSize = Math.max(px(17), px(22));
-  const avatarTop = y + px(147);
   for (const [index, tier] of state.tiers.entries()) {
-    const center = plotLeft + (index + .5) * step;
+    const binLeft = plotLeft + index * step;
+    const center = binLeft + step / 2;
     const count = counts[index];
     const color = /^#[0-9a-f]{6}$/i.test(tier.color) ? tier.color : '#9da8b8';
     const labelY = y + px(112);
@@ -210,28 +254,30 @@ async function drawGaussian(context, state, profilesById, x, y, width, height, p
     context.fillText(String(tier.name), center, labelY);
     context.fillStyle = '#9eacbf'; context.font = `600 ${px(10)}px Segoe UI, sans-serif`;
     context.fillText(`${count} / ${capacities[index]}`, center, y + px(130));
-    const ids = state.assignments[tier.id] || [];
-    const maxVisible = Math.max(1, Math.floor((step - px(14)) / (avatarSize + px(4))));
-    const shown = ids.slice(0, maxVisible);
-    const more = Math.max(0, ids.length - shown.length);
-    const rowWidth = shown.length * avatarSize + Math.max(0, shown.length - 1) * px(4) + (more ? px(25) : 0);
-    let avatarX = center - rowWidth / 2;
-    for (const id of shown) {
-      const profile = profilesById.get(id); if (!profile) continue;
-      context.fillStyle = '#252d3b'; roundedRect(context, avatarX, avatarTop, avatarSize, avatarSize, px(4)); context.fill();
-      const image = await imageLoader(profile.logo);
-      if (image) drawCrop(context, image, avatarX, avatarTop, avatarSize, px(4));
+    const items = cardsByTier[index];
+    if (!items.length) {
+      context.fillStyle = '#7b8798'; context.font = `500 ${Math.max(6, px(9))}px Segoe UI, sans-serif`;
+      context.fillText('Puste', center, y + px(160));
+    }
+    items.forEach((profile, itemIndex) => {
+      const column = itemIndex % columns[index];
+      const row = Math.floor(itemIndex / columns[index]);
+      const avatarX = binLeft + horizontalPadding + column * (avatarSize + gap);
+      const avatarY = y + px(147) + row * cellHeight;
+      context.fillStyle = '#252d3b'; roundedRect(context, avatarX, avatarY, avatarSize, avatarSize, Math.max(1, px(4))); context.fill();
+      const image = imageMap.get(profile.logo);
+      if (image) drawCrop(context, image, avatarX, avatarY, avatarSize, Math.max(1, px(4)));
       else {
-        context.fillStyle = '#a4f0cf'; context.font = `800 ${Math.max(7, Math.round(avatarSize * .34))}px Segoe UI, sans-serif`;
-        context.fillText(initials(profile.name), avatarX + avatarSize / 2, avatarTop + avatarSize / 2);
+        context.fillStyle = '#a4f0cf'; context.font = `800 ${Math.max(3, Math.round(avatarSize * .34))}px Segoe UI, sans-serif`;
+        context.fillText(initials(profile.name), avatarX + avatarSize / 2, avatarY + avatarSize / 2);
       }
-      avatarX += avatarSize + px(4);
-    }
-    if (more) {
-      context.fillStyle = '#303b4b'; roundedRect(context, avatarX, avatarTop, px(25), avatarSize, px(5)); context.fill();
-      context.fillStyle = '#d3dce8'; context.font = `700 ${px(8)}px Segoe UI, sans-serif`;
-      context.fillText(`+${more}`, avatarX + px(12), avatarTop + avatarSize / 2);
-    }
+      if (names) {
+        const label = String(profile.name || '').length > 15 ? `${profile.name.slice(0, 13)}…` : String(profile.name || '');
+        context.fillStyle = '#c9d2dd'; context.textAlign = 'left'; context.textBaseline = 'top';
+        context.font = `500 ${Math.max(4, px(8))}px Segoe UI, sans-serif`;
+        context.fillText(label, avatarX, avatarY + avatarSize + Math.max(1, px(1)), Math.max(avatarSize, step / columns[index] - gap));
+      }
+    });
   }
   context.textAlign = 'left'; context.globalAlpha = 1;
 }
