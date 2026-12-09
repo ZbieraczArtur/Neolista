@@ -1,6 +1,7 @@
-export function gaussianWeights(levelCount) {
+export function gaussianWeights(levelCount, spread = 1) {
   const center = (levelCount - 1) / 2;
-  const sigma = Math.max(0.85, levelCount / 3.35);
+  const safeSpread = Math.min(1.5, Math.max(0.65, Number(spread) || 1));
+  const sigma = Math.max(0.5, Math.max(0.85, levelCount / 3.35) * safeSpread);
   return Array.from({ length: levelCount }, (_, index) => {
     const z = (index - center) / sigma;
     return Math.exp(-0.5 * z * z);
@@ -28,10 +29,10 @@ function largestRemainder(total, weights) {
 /** Integer capacities sum exactly to total. Occupied slots are protected if a
  * profile is trashed after ranking; excess is taken from the least central,
  * least occupied levels first. */
-export function calculateCapacities(total, levelCount, occupied = []) {
+export function calculateCapacities(total, levelCount, occupied = [], spread = 1) {
   const safeTotal = Math.max(0, Math.floor(Number(total) || 0));
   if (!levelCount) return [];
-  const quotas = largestRemainder(safeTotal, gaussianWeights(levelCount));
+  const quotas = largestRemainder(safeTotal, gaussianWeights(levelCount, spread));
   const minimums = Array.from({ length: levelCount }, (_, index) => Math.max(0, Math.floor(Number(occupied[index]) || 0)));
   const protectedQuotas = quotas.map((quota, index) => Math.max(quota, minimums[index]));
   let over = protectedQuotas.reduce((sum, value) => sum + value, 0) - safeTotal;
