@@ -18,6 +18,7 @@ let pendingTierDeleteId = null;
 let toastTimer = 0;
 let exportRevision = 0;
 let suppressCardClickUntil = 0;
+let dragAutoScrollFrame = 0;
 let drag = null;
 
 function escapeHtml(value) {
@@ -31,7 +32,7 @@ function activeParticipantIds() { return (state?.participantIds || []).filter(id
 function activeCount() { return activeParticipantIds().length; }
 function tierCounts() { return state.tiers.map(tier => (state.assignments[tier.id] || []).length); }
 function getTier(id) { return state?.tiers.find(tier => tier.id === id); }
-function getCapacityList() { return state.mode === 'gaussian' ? calculateCapacities(activeCount(), state.tiers.length, tierCounts()) : state.tiers.map(() => Infinity); }
+function getCapacityList() { return state.mode === 'gaussian' ? calculateCapacities(activeCount(), state.tiers.length, tierCounts(), state.gaussianSpread) : state.tiers.map(() => Infinity); }
 function persist() { if (state) { try { writeCurrent(state); } catch { showToast('Nie udało się zapisać rankingu w pamięci przeglądarki.', true); } } }
 
 function showToast(message, error = false) {
@@ -120,6 +121,30 @@ function setFacetTags(filter, category, tags) {
     filter.groups.push(createFilterGroup(category, cleanTags));
   }
   filter.groupJoin = 'and';
+}
+
+function updateTagLogicHint(value, hintId) {
+  const hint = $(hintId);
+  if (!hint) return;
+  hint.textContent = value === 'and'
+    ? 'AND: profil musi mieć wszystkie wybrane tagi, w jednej i wielu kategoriach.'
+    : value === 'legacy'
+      ? 'Poprzedni zapis: OR w kategorii, AND między kategoriami.'
+      : 'OR: pasuje profil z dowolnym wybranym tagiem, także z innej kategorii.';
+}
+
+function syncTagLogicControl(selectId, hintId, filter) {
+  const select = $(selectId);
+  const legacy = !(filter?.tagLogic === 'or' || filter?.tagLogic === 'and') && (filter?.groups || []).some(group => (group.tags || []).length);
+  let legacyOption = $('option[value="legacy"]', select);
+  if (legacy && !legacyOption) {
+    legacyOption = new Option('Zapisany tryb · OR w kategorii, AND między kategoriami', 'legacy');
+    select.add(legacyOption);
+  } else if (!legacy && legacyOption) legacyOption.remove();
+  const value = legacy ? 'legacy' : (filter?.tagLogic === 'and' ? 'and' : 'or');
+  select.value = value;
+  updateTagLogicHint(value, hintId);
+  return value;
 }
 
 function migrateLegacyFilterGroups(filter, types) {
@@ -214,12 +239,16 @@ function updateSetupCount() {
   $('#setup-year-hint').textContent = yearValid ? 'Daty życia figur i historyczne okresy aktywności partii.' : 'Wpisz rok, np. 1950, albo zakres, np. 1900–1950.';
   $('#setup-year-hint').classList.toggle('invalid-hint', !yearValid);
   $('#setup-error').textContent = !setupFilter.categories.length ? 'Wybierz przynajmniej jedną kategorię.' : !yearValid ? 'Format roku jest nieprawidłowy.' : '';
+  const hasCriteria = !!setupFilter.year || (setupFilter.groups || []).some(group => (group.tags || []).length);
+  $('#setup-no-matches').hidden = !(setupFilter.categories.length && yearValid && hasCriteria && count === 0);
 }
 
 function syncSetupFilterFromControls() {
   setupFilter.categories = selectedCategories($('#setup-view .category-grid'));
   setupFilter.year = $('#setup-year').value.trim();
+  setupFilter.tagLogic = $('#setup-tag-logic').value;
   setupFilter.groupJoin = 'and';
+  updateTagLogicHint(setupFilter.tagLogic, '#setup-tag-logic-help');
   updateSetupCount();
 }
 
@@ -250,6 +279,7 @@ function showSetup() {
     setupFilter = clone(state.initialFilters || createFilter());
     $$('#setup-view .category-grid input').forEach(input => { input.checked = setupFilter.categories.includes(input.value); });
     $('#setup-year').value = setupFilter.year || '';
+    syncTagLogicControl('#setup-tag-logic', '#setup-tag-logic-help', setupFilter);
     $('#setup-title').value = state.title || 'Moja NeoLista';
     const mode = $('input[name="setup-mode"][value="gaussian"]');
     if (mode) mode.checked = state.mode === 'gaussian';
@@ -301,6 +331,7 @@ function renderPoolTagFilter() {
   facets.forEach(facet => select.append(new Option(`${facet.name} · ${facet.tags.length}`, facet.name)));
   activePoolFacet = facets.some(item => item.name === current) ? current : '';
   select.value = activePoolFacet;
+  state.poolFilters.tagLogic = syncTagLogicControl('#pool-tag-logic', '#pool-tag-logic-help', state.poolFilters);
   $('#pool-tag-search-wrap').hidden = !activePoolFacet;
   const chips = $('#pool-selected-tags');
   chips.replaceChildren();
@@ -328,6 +359,9 @@ function renderPool() {
   $('#pool-count').textContent = visible.length === unassignedCount ? String(visible.length) : `${visible.length}/${unassignedCount}`;
   grid.replaceChildren(...visible.map(profile => makeProfileCard(profile)));
   $('#pool-empty').hidden = visible.length > 0;
+  const hasPoolCriteria = !!state.poolSearch || !!state.poolFilters.year || (state.poolFilters.groups || []).some(group => (group.tags || []).length);
+  $('#pool-empty-message').textContent = unassignedCount ? 'Brak profili spełniających filtry.' : 'Wszystkie profile są już przypisane lub przeniesione do kosza.';
+  $('#pool-empty-reset').hidden = !(unassignedCount && hasPoolCriteria);
   $('#board-empty').hidden = state.participantIds.length > 0;
   const action = $('#selected-profile-action');
   const selected = profilesById.get(selectedProfileId);
@@ -367,77 +401,140 @@ function renderTierList() {
   $('#ranked-count').textContent = `${totalRanked} ocenionych`;
 }
 
+function clearPoolFilters() {
+  state.poolSearch = ''; state.poolFilters.groups = []; state.poolFilters.year = '';
+  activePoolFacet = ''; $('#pool-search').value = ''; $('#pool-tag-search').value = '';
+  renderAll(); persist();
+}
+
+function makeGaussianBin(tier) {
+  const bin = document.createElement('section'); bin.className = 'gaussian-bin';
+  bin.dataset.tierId = tier.id; bin.dataset.dropTarget = `tier:${tier.id}`;
+  const heading = document.createElement('div'); heading.className = 'gaussian-bin-heading';
+  const name = document.createElement('strong'); name.className = 'gaussian-bin-name';
+  const number = document.createElement('span'); number.className = 'gaussian-bin-count';
+  heading.append(name, number);
+  const meter = document.createElement('span'); meter.className = 'gaussian-bin-meter';
+  const fill = document.createElement('i'); meter.append(fill);
+  const profilesGrid = document.createElement('div'); profilesGrid.className = 'gaussian-bin-profiles';
+  bin.append(heading, meter, profilesGrid);
+  return bin;
+}
+
+function updateGaussianProfileGrid(root, ids, tier) {
+  const existing = new Map($$('.gaussian-avatar', root).map(button => [button.dataset.profileId, button]));
+  const desired = [];
+  for (const id of ids) {
+    const profile = profilesById.get(id);
+    if (!profile) continue;
+    let button = existing.get(id);
+    if (!button) {
+      button = document.createElement('button'); button.type = 'button'; button.className = 'gaussian-avatar';
+      button.dataset.profileId = id; button.dataset.dropTarget = `tier:${tier.id}`;
+      button.append(makeAvatar(profile, 'gaussian-avatar-image'));
+    }
+    button.title = profile.name;
+    button.setAttribute('aria-label', `${profile.name}, poziom ${tier.name}`);
+    desired.push(button);
+    existing.delete(id);
+  }
+  existing.forEach(button => button.remove());
+  const placeholder = $('.gaussian-bin-empty', root);
+  if (!desired.length) {
+    if (!placeholder) { const empty = document.createElement('span'); empty.className = 'gaussian-bin-empty'; empty.textContent = 'Puste'; root.append(empty); }
+    return;
+  }
+  placeholder?.remove();
+  desired.forEach((button, index) => {
+    const current = root.children[index];
+    if (current !== button) root.insertBefore(button, current || null);
+  });
+}
+
 function renderGaussian() {
   const panel = $('#gaussian-panel');
   panel.hidden = state.mode !== 'gaussian';
   if (panel.hidden) return;
   const count = activeCount();
-  const capacities = calculateCapacities(count, state.tiers.length, tierCounts());
+  const counts = tierCounts();
+  const capacities = calculateCapacities(count, state.tiers.length, counts, state.gaussianSpread);
   $('#gaussian-total').textContent = `${count} uczestników`;
+  $('#gaussian-spread').value = String(state.gaussianSpread || 1);
+
   const chart = $('#gaussian-chart');
-  const width = 900, height = 132, left = 18, right = 18, top = 12, base = 102;
-  const plotWidth = width - left - right;
-  const step = plotWidth / state.tiers.length;
-  const weights = gaussianWeights(state.tiers.length);
+  let svg = $('svg.gaussian-curve', chart);
+  let bins = $('.gaussian-bins', chart);
+  let legend = $('.gaussian-chart-legend', chart);
+  if (!svg || !bins || !legend) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.classList.add('gaussian-curve'); svg.setAttribute('viewBox', '0 0 900 142'); svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Krzywa Gaussa, limity i aktualne rozmieszczenie profili');
+    bins = document.createElement('div'); bins.className = 'gaussian-bins';
+    legend = document.createElement('div'); legend.className = 'gaussian-chart-legend';
+    legend.innerHTML = '<span><i class="gaussian-legend-capacity"></i>Pojemność Gaussa</span><span><i class="gaussian-legend-assigned"></i>Profile przypisane</span>';
+    chart.replaceChildren(svg, bins, legend);
+  }
+
+  const width = 900, height = 142, left = 18, right = 18, top = 16, base = 110;
+  const plotWidth = width - left - right, step = plotWidth / state.tiers.length;
+  const weights = gaussianWeights(state.tiers.length, state.gaussianSpread);
   const maxWeight = Math.max(...weights, 1);
-  let markup = `<svg class="gaussian-curve" viewBox="0 0 ${width} ${height}" role="img" aria-label="Krzywa Gaussa i zaznaczone poziomy">`;
+  const maxAssigned = Math.max(...counts, 1);
+  let markup = '';
   state.tiers.forEach((tier, index) => {
     const x = left + index * step;
-    markup += `<rect x="${x}" y="${top}" width="${step}" height="${base - top}" fill="${escapeHtml(tier.color)}" opacity=".075"/>`;
-    markup += `<line x1="${x}" y1="${top + 8}" x2="${x}" y2="${base}" stroke="${escapeHtml(tier.color)}" opacity=".24"/>`;
+    const color = /^#[0-9a-f]{6}$/i.test(tier.color) ? tier.color : '#9da8b8';
+    markup += `<rect x="${x}" y="${top}" width="${step}" height="${base - top}" fill="${color}" opacity=".075"/>`;
+    markup += `<line x1="${x}" y1="${top + 8}" x2="${x}" y2="${base}" stroke="${color}" opacity=".24"/>`;
   });
-  let points = [];
-  const sampleCount = 100;
-  for (let sample = 0; sample <= sampleCount; sample++) {
-    const normalized = sample / sampleCount;
-    const scaled = normalized * Math.max(0, state.tiers.length - 1);
+  const expectedPoints = [];
+  for (let sample = 0; sample <= 100; sample++) {
+    const normalized = sample / 100;
+    const scaled = normalized * (state.tiers.length - 1);
     const low = Math.floor(scaled), high = Math.min(state.tiers.length - 1, low + 1), fraction = scaled - low;
     const weight = weights[low] * (1 - fraction) + weights[high] * fraction;
     const x = left + normalized * plotWidth;
-    const y = base - (weight / maxWeight) * (base - top - 12);
-    points.push(`${sample === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`);
+    const y = base - weight / maxWeight * (base - top - 10);
+    expectedPoints.push(`${sample === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`);
   }
-  const curve = `${points.join(' ')} L${left + plotWidth} ${base} L${left} ${base} Z`;
-  markup += `<path d="${curve}" fill="#9ce7c7" opacity=".13"/><path d="${points.join(' ')}" fill="none" stroke="#9ce7c7" stroke-width="3" stroke-linecap="round"/>`;
+  const expectedArea = `${expectedPoints.join(' ')} L${left + plotWidth} ${base} L${left} ${base} Z`;
+  markup += `<path d="${expectedArea}" fill="#9ce7c7" opacity=".12"/><path d="${expectedPoints.join(' ')}" fill="none" stroke="#9ce7c7" stroke-width="3" stroke-linecap="round"/>`;
+  const assignedPoints = state.tiers.map((tier, index) => {
+    const x = left + (index + .5) * step;
+    const y = base - counts[index] / maxAssigned * (base - top - 10);
+    return `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+  });
+  markup += `<path d="${assignedPoints.join(' ')}" fill="none" stroke="#f5c46b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
   state.tiers.forEach((tier, index) => {
     const x = left + (index + .5) * step;
-    const y = base - (weights[index] / maxWeight) * (base - top - 12);
-    markup += `<circle cx="${x}" cy="${y}" r="5" fill="${escapeHtml(tier.color)}" stroke="#141923" stroke-width="2"/>`;
+    const y = base - weights[index] / maxWeight * (base - top - 10);
+    const color = /^#[0-9a-f]{6}$/i.test(tier.color) ? tier.color : '#9da8b8';
+    markup += `<circle cx="${x}" cy="${y}" r="4.5" fill="${color}" stroke="#141923" stroke-width="2"/>`;
   });
-  markup += '</svg>';
-  chart.replaceChildren();
-  chart.insertAdjacentHTML('afterbegin', markup);
-  const bins = document.createElement('div'); bins.className = 'gaussian-bins';
-  bins.style.gridTemplateColumns = `repeat(${state.tiers.length}, minmax(0, 1fr))`;
-  const compactChart = window.matchMedia('(max-width: 600px)').matches;
-  bins.style.minWidth = compactChart ? '0' : `${state.tiers.length * 104}px`;
-  chart.querySelector('svg').style.minWidth = compactChart ? '0' : `${state.tiers.length * 104}px`;
+  svg.innerHTML = markup;
+
+  bins.style.setProperty('--tier-count', state.tiers.length);
+  const existing = new Map($$('.gaussian-bin', bins).map(bin => [bin.dataset.tierId, bin]));
+  const orderedBins = [];
   state.tiers.forEach((tier, index) => {
     const ids = state.assignments[tier.id] || [];
-    const bin = document.createElement('section'); bin.className = 'gaussian-bin';
+    let bin = existing.get(tier.id);
+    if (!bin) bin = makeGaussianBin(tier);
+    existing.delete(tier.id);
     bin.style.setProperty('--tier-color', tier.color);
     bin.dataset.dropTarget = `tier:${tier.id}`;
     bin.setAttribute('aria-label', `${tier.name}: ${ids.length} z ${capacities[index]} miejsc`);
-    const heading = document.createElement('div'); heading.className = 'gaussian-bin-heading';
-    const name = document.createElement('strong'); name.textContent = tier.name;
-    const number = document.createElement('span'); number.textContent = `${ids.length} / ${capacities[index]}`;
-    heading.append(name, number);
-    const meter = document.createElement('span'); meter.className = 'gaussian-bin-meter';
-    const fill = document.createElement('i'); fill.style.width = `${capacities[index] ? Math.min(100, ids.length / capacities[index] * 100) : 0}%`;
-    meter.append(fill);
-    const avatars = document.createElement('div'); avatars.className = 'gaussian-bin-avatars';
-    ids.forEach(id => {
-      const profile = profilesById.get(id); if (!profile) return;
-      const avatar = document.createElement('button'); avatar.type = 'button'; avatar.className = 'gaussian-avatar';
-      avatar.dataset.profileId = id; avatar.dataset.dropTarget = `tier:${tier.id}`;
-      avatar.title = profile.name; avatar.setAttribute('aria-label', `${profile.name}, poziom ${tier.name}`);
-      avatar.append(makeAvatar(profile, 'gaussian-avatar-image'));
-      avatars.append(avatar);
-    });
-    if (!ids.length) { const empty = document.createElement('span'); empty.className = 'gaussian-bin-empty'; empty.textContent = 'Puste'; avatars.append(empty); }
-    bin.append(heading, meter, avatars); bins.append(bin);
+    $('.gaussian-bin-name', bin).textContent = tier.name;
+    $('.gaussian-bin-count', bin).textContent = `${ids.length} / ${capacities[index]}`;
+    $('.gaussian-bin-meter i', bin).style.width = `${capacities[index] ? Math.min(100, ids.length / capacities[index] * 100) : 0}%`;
+    updateGaussianProfileGrid($('.gaussian-bin-profiles', bin), ids, tier);
+    orderedBins.push(bin);
   });
-  chart.append(bins);
+  existing.forEach(bin => bin.remove());
+  orderedBins.forEach((bin, index) => {
+    const current = bins.children[index];
+    if (current !== bin) bins.insertBefore(bin, current || null);
+  });
 }
 
 function renderStats() {
@@ -597,6 +694,16 @@ function updateMode(mode) {
   showToast(state.mode === 'gaussian' ? 'Tryb Gaussa włączony. Limity zostały przeliczone.' : 'Tryb standardowy: bez limitów poziomów.');
 }
 
+function updateGaussianSpread(value) {
+  const next = Math.min(1.5, Math.max(0.65, Number(value) || 1));
+  if (!state || next === state.gaussianSpread) return;
+  state.gaussianSpread = next;
+  renderTierList();
+  renderGaussian();
+  persist();
+  showToast('Zmieniono kształt krzywej. Przypisane profile pozostały na swoich poziomach.');
+}
+
 function selectProfile(profileId) {
   selectedProfileId = profileId;
   renderPool();
@@ -684,17 +791,85 @@ function clearDragVisuals() {
   $('.drag-ghost')?.remove();
 }
 
+function refreshDragTarget(x, y) {
+  $$('.drop-hover,.is-drop-target').forEach(element => element.classList.remove('drop-hover', 'is-drop-target'));
+  const under = document.elementFromPoint(x, y);
+  const drop = under?.closest('[data-drop-target]');
+  if (drop) {
+    if (drop.classList.contains('tier-dropzone')) drop.classList.add('is-drop-target');
+    else drop.classList.add('drop-hover');
+    const card = under?.closest('.profile-card');
+    if (card && card !== drag?.card) card.classList.add('drop-hover');
+  }
+}
+
+function canScrollVertically(element, direction) {
+  if (element === window) {
+    const root = document.documentElement;
+    return direction < 0 ? window.scrollY > 0 : window.scrollY + window.innerHeight < root.scrollHeight - 1;
+  }
+  return direction < 0 ? element.scrollTop > 0 : element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+}
+
+function findScrollTarget(x, y, direction) {
+  let node = document.elementFromPoint(x, y);
+  while (node && node !== document.body && node !== document.documentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight + 1 && canScrollVertically(node, direction)) return node;
+    node = node.parentElement;
+  }
+  return canScrollVertically(window, direction) ? window : null;
+}
+
+function stopDragAutoScroll() {
+  if (dragAutoScrollFrame) cancelAnimationFrame(dragAutoScrollFrame);
+  dragAutoScrollFrame = 0;
+}
+
+function scheduleDragAutoScroll() {
+  if (dragAutoScrollFrame) cancelAnimationFrame(dragAutoScrollFrame);
+  dragAutoScrollFrame = 0;
+  if (!drag?.moved || drag.pointerType !== 'touch') return;
+  const { lastX: x, lastY: y } = drag;
+  const probe = document.elementFromPoint(x, y);
+  const scrollNode = probe?.closest('.profile-grid');
+  const innerCanScroll = scrollNode && scrollNode.scrollHeight > scrollNode.clientHeight + 1;
+  const rect = innerCanScroll
+    ? scrollNode.getBoundingClientRect()
+    : { top: 0, bottom: window.innerHeight };
+  const edgeSize = Math.min(76, Math.max(48, window.innerHeight * 0.1));
+  const innerDirection = innerCanScroll ? (y < rect.top + edgeSize ? -1 : y > rect.bottom - edgeSize ? 1 : 0) : 0;
+  const viewportDirection = y < edgeSize ? -1 : y > window.innerHeight - edgeSize ? 1 : 0;
+  const direction = innerDirection || viewportDirection;
+  if (!direction) return;
+  const target = innerDirection ? findScrollTarget(x, y, direction)
+    : canScrollVertically(window, direction) ? window : findScrollTarget(x, y, direction);
+  if (!target) return;
+  const activeEdge = innerDirection ? rect : { top: 0, bottom: window.innerHeight };
+  dragAutoScrollFrame = requestAnimationFrame(() => {
+    dragAutoScrollFrame = 0;
+    if (!drag?.moved || drag.pointerType !== 'touch') return;
+    const distance = direction < 0 ? activeEdge.top + edgeSize - y : y - (activeEdge.bottom - edgeSize);
+    const step = Math.min(4, Math.max(1, Math.round(distance / 14)));
+    if (target === window) (document.scrollingElement || document.documentElement).scrollTop += direction * step;
+    else target.scrollTop += direction * step;
+    refreshDragTarget(x, y);
+    if (canScrollVertically(target, direction)) scheduleDragAutoScroll();
+  });
+}
+
 function beginPointerDrag(event) {
   const card = event.target.closest('.profile-card');
   if (!card || event.target.closest('.card-info,.card-action') || !state) return;
   if (event.button !== undefined && event.button !== 0) return;
-  drag = { card, profileId: card.dataset.profileId, startX: event.clientX, startY: event.clientY, moved: false, pointerId: event.pointerId };
+  drag = { card, profileId: card.dataset.profileId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false, pointerId: event.pointerId, pointerType: event.pointerType };
   if (event.pointerType === 'touch') event.preventDefault();
   try { card.setPointerCapture(event.pointerId); } catch {}
 }
 
 function movePointerDrag(event) {
   if (!drag || drag.pointerId !== event.pointerId) return;
+  drag.lastX = event.clientX; drag.lastY = event.clientY;
   const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
   if (!drag.moved && distance < 7) return;
   if (!drag.moved) {
@@ -709,19 +884,13 @@ function movePointerDrag(event) {
   event.preventDefault();
   const ghost = $('.drag-ghost');
   if (ghost) { ghost.style.left = `${event.clientX}px`; ghost.style.top = `${event.clientY}px`; }
-  $$('.drop-hover,.is-drop-target').forEach(element => element.classList.remove('drop-hover', 'is-drop-target'));
-  const under = document.elementFromPoint(event.clientX, event.clientY);
-  const drop = under?.closest('[data-drop-target]');
-  if (drop) {
-    if (drop.classList.contains('tier-dropzone')) drop.classList.add('is-drop-target');
-    else drop.classList.add('drop-hover');
-    const card = under?.closest('.profile-card');
-    if (card && card !== drag.card) card.classList.add('drop-hover');
-  }
+  refreshDragTarget(event.clientX, event.clientY);
+  scheduleDragAutoScroll();
 }
 
 function endPointerDrag(event) {
   if (!drag || drag.pointerId !== event.pointerId) return;
+  stopDragAutoScroll();
   const current = drag;
   drag = null;
   if (current.moved) {
@@ -834,6 +1003,12 @@ function bindEvents() {
   $('#setup-year').addEventListener('input', syncSetupFilterFromControls);
   $('#setup-facet-back').addEventListener('click', () => { activeSetupFacet = ''; renderSetupExplorer(); });
   $('#setup-tag-search').addEventListener('input', renderSetupFacetTags);
+  $('#setup-tag-logic').addEventListener('change', () => {
+    setupFilter.tagLogic = $('#setup-tag-logic').value;
+    updateTagLogicHint(setupFilter.tagLogic, '#setup-tag-logic-help');
+    updateSetupCount();
+  });
+  $('#setup-clear-empty').addEventListener('click', clearSetupFilters);
   $('#setup-tag-options').addEventListener('change', event => {
     if (!event.target.matches('input[type="checkbox"]')) return;
     const category = activeSetupFacet;
@@ -851,9 +1026,15 @@ function bindEvents() {
   $('#back-to-setup').addEventListener('click', showSetup);
   $('#ranking-title').addEventListener('input', () => { state.title = $('#ranking-title').value; persist(); });
   $('#mode-switch').addEventListener('change', () => updateMode($('#mode-switch').value));
+  $('#gaussian-spread').addEventListener('change', () => updateGaussianSpread($('#gaussian-spread').value));
   $('#pool-search').addEventListener('input', () => { state.poolSearch = $('#pool-search').value; renderPool(); persist(); });
   $('#pool-tag-group').addEventListener('change', () => { activePoolFacet = $('#pool-tag-group').value; $('#pool-tag-search').value = ''; renderPoolTagOptions(); });
   $('#pool-tag-search').addEventListener('input', renderPoolTagOptions);
+  $('#pool-tag-logic').addEventListener('change', () => {
+    state.poolFilters.tagLogic = $('#pool-tag-logic').value;
+    updateTagLogicHint(state.poolFilters.tagLogic, '#pool-tag-logic-help');
+    renderPool(); updateEditorAddMatches(); persist();
+  });
   $('#pool-tag-options').addEventListener('change', event => {
     if (!event.target.matches('input[type="checkbox"]')) return;
     const category = activePoolFacet;
@@ -873,10 +1054,9 @@ function bindEvents() {
     renderPool(); updateEditorAddMatches(); persist();
   });
   $('#pool-filter-reset').addEventListener('click', () => {
-    state.poolSearch = ''; state.poolFilters.groups = []; state.poolFilters.year = '';
-    activePoolFacet = ''; $('#pool-search').value = ''; $('#pool-tag-search').value = '';
-    renderAll(); persist();
+    clearPoolFilters();
   });
+  $('#pool-empty-reset').addEventListener('click', clearPoolFilters);
   $('#pool-add-matches').addEventListener('click', addMatchingProfiles);
   $('#pool-grid').addEventListener('click', event => {
     if (Date.now() < suppressCardClickUntil) return;
