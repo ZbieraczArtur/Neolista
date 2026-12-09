@@ -13,3 +13,15 @@ test('static app selectors point to unique elements in the page', () => {
   const missing = [...new Set(references.filter(id => !ids.includes(id)))];
   assert.deepEqual(missing, []);
 });
+
+test('setup starts with no categories selected and uses facet filters', async () => {
+  const categoryInputs = [...html.matchAll(/class="category-option"[^>]*>\s*<input([^>]*)>/g)].map(match => match[1]);
+  assert.equal(categoryInputs.length, 4);
+  assert.ok(categoryInputs.every(attributes => !/\bchecked\b/.test(attributes)));
+  assert.match(html, /id="setup-tag-categories"/);
+  assert.match(html, /id="setup-tag-options"/);
+  assert.match(html, /id="pool-tag-group"/);
+  assert.match(html, /id="export-gaussian"[^>]*>/);
+  assert.doesNotMatch(html, /Dodaj grupę tagów|id="setup-add-group"|id="editor-add-group"/);
+  assert.match(await readFile(new URL('../styles.css', import.meta.url), 'utf8'), /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+});
