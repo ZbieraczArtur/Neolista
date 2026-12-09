@@ -9,7 +9,14 @@ function addStringTags(value, target, group = '') {
   if (value == null) return;
   if (Array.isArray(value)) { value.forEach(item => addStringTags(item, target, group)); return; }
   if (typeof value === 'object') { Object.entries(value).forEach(([name, item]) => addStringTags(item, target, name)); return; }
-  const raw = String(value).trim();
+  const source = String(value).trim();
+  if (!source) return;
+  const raw = source
+    .replace(/\[\[profile:[^\]]+\]\]/gi, '')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!raw) return;
   const temporal = window.NeoTagCatalog?.parseTemporalTag?.(raw);
   target.push({ label: temporal?.label || raw, raw, temporal: !!temporal?.temporal, ranges: temporal?.ranges || [], group });
@@ -55,14 +62,50 @@ export function makeTagIndex(profiles) {
   return [...found.values()].map(item => ({ ...item, types: [...item.types], groups: [...item.groups] })).sort((a, b) => a.label.localeCompare(b.label, 'pl'));
 }
 
+export function availableTagFacets(profiles, types) {
+  const allowedTypes = new Set(types || []);
+  const configuredGroups = new Map();
+  const tagGroupMap = new Map();
+  for (const type of allowedTypes) {
+    const groups = window.NeoTagCatalog?.groupsFor?.(type) || {};
+    for (const group of Object.keys(groups)) {
+      if (!configuredGroups.has(group)) configuredGroups.set(group, new Set());
+      for (const tag of groups[group]) {
+        configuredGroups.get(group).add(String(tag));
+        const key = cleanText(tag);
+        const names = tagGroupMap.get(`${type}|${key}`) || [];
+        if (!names.includes(group)) names.push(group);
+        tagGroupMap.set(`${type}|${key}`, names);
+      }
+    }
+  }
+
+  for (const profile of profiles) {
+    if (!allowedTypes.has(profile.type)) continue;
+    for (const record of profileTagRecords(profile)) {
+      const mapped = tagGroupMap.get(`${profile.type}|${cleanText(record.label)}`) || [];
+      const groupNames = [...new Set((mapped.length ? mapped : [record.group]).filter(Boolean))];
+      if (!groupNames.length) groupNames.push('Pozostałe tagi');
+      for (const group of groupNames) {
+        if (!configuredGroups.has(group)) configuredGroups.set(group, new Set());
+        configuredGroups.get(group).add(record.label);
+      }
+    }
+  }
+
+  return [...configuredGroups.entries()]
+    .filter(([, tags]) => tags.size)
+    .map(([name, tags]) => ({ name, tags: [...tags].sort((a, b) => a.localeCompare(b, 'pl')) }));
+}
+
 function matchesYear(profile, rawYear) {
   const value = String(rawYear || '').trim();
   if (!value) return true;
   if (!/^\d{1,4}(?:\s*[-–—]\s*\d{1,4})?$/.test(value)) return false;
   if (profile.type === 'figure' || profile.type === 'user') return window.NeoProfileLife?.matchesYear?.(profile, value) || false;
-  if (profile.type === 'party') return window.NeoTagCatalog?.matchesYear?.(profile, value) || false;
   const query = window.NeoTagCatalog?.parseYearQuery?.(value);
-  return profileTagRecords(profile).some(tag => tag.temporal && tag.ranges.some(([a, b]) => query && a <= query[1] && b >= query[0]));
+  const taggedYearMatch = profileTagRecords(profile).some(tag => tag.temporal && tag.ranges.some(([a, b]) => query && a <= query[1] && b >= query[0]));
+  return taggedYearMatch || (profile.type === 'party' && (window.NeoTagCatalog?.matchesYear?.(profile, value) || false));
 }
 
 export function matchesFilter(profile, filter) {
@@ -79,12 +122,12 @@ export function matchesFilter(profile, filter) {
   return filter.groupJoin === 'or' ? groupResults.some(Boolean) : groupResults.every(Boolean);
 }
 
-export function createFilter(categories = ['party', 'ideology', 'figure', 'user']) {
+export function createFilter(categories = []) {
   return { categories: [...categories], year: '', groupJoin: 'and', groups: [] };
 }
 
-export function createFilterGroup() {
-  return { id: `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, logic: 'or', tags: [] };
+export function createFilterGroup(category = '', tags = []) {
+  return { id: `facet-${cleanText(category).replace(/[^a-z0-9]+/g, '-') || 'tag'}-${Date.now().toString(36)}`, category, logic: 'or', tags: [...new Set(tags)] };
 }
 
 export function profileSearchText(profile) {
