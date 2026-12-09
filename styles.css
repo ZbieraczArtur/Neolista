@@ -47,10 +47,10 @@
 .pool-year-filter .text-input{min-height:32px;font-size:10px}
 .pool-add-matches{width:100%;margin-top:9px}
 
-/* Gaussian view aligned to the tier rows */
-.gaussian-chart{overflow:auto hidden;scrollbar-color:var(--line) transparent;scrollbar-width:thin}
-.gaussian-chart .gaussian-curve{display:block;width:100%;height:auto;min-height:0;max-height:none}
-.gaussian-bins{display:grid;gap:6px;margin-top:3px;padding-bottom:4px}
+/* Gaussian tiers keep the curve and dynamically growing avatar grids together. */
+.gaussian-chart{overflow:visible}
+.gaussian-chart .gaussian-curve{display:block;width:100%;height:auto;min-width:0;min-height:0;max-height:none}
+.gaussian-bins{display:grid;grid-template-columns:repeat(var(--tier-count),minmax(0,1fr));align-items:start;gap:7px;margin-top:-3px;padding-bottom:3px}
 .gaussian-bin{min-width:0;padding:7px 6px 8px;border:1px solid color-mix(in srgb,var(--tier-color) 45%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--tier-color) 8%,var(--panel-2));transition:border-color .16s,background .16s}
 .gaussian-bin.drop-hover{outline:2px solid var(--accent)!important}
 .gaussian-bin-heading{display:flex;align-items:baseline;justify-content:space-between;gap:4px;color:var(--text)}
@@ -58,11 +58,22 @@
 .gaussian-bin-heading span{font-size:9px;color:var(--muted);white-space:nowrap}
 .gaussian-bin-meter{display:block;height:3px;margin:5px 0 7px;overflow:hidden;border-radius:99px;background:color-mix(in srgb,var(--tier-color) 12%,var(--panel-3))}
 .gaussian-bin-meter i{display:block;height:100%;border-radius:inherit;background:var(--tier-color);transition:width .2s ease}
-.gaussian-bin-avatars{display:flex;align-items:center;gap:4px;min-height:28px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.gaussian-avatar{flex:0 0 25px;width:25px;height:25px;padding:0;overflow:hidden;border:1px solid color-mix(in srgb,var(--tier-color) 55%,var(--line));border-radius:6px;background:var(--panel-3);cursor:pointer;transition:transform .15s}
+.gaussian-bin-profiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(29px,1fr));gap:4px;align-content:start;min-width:0}
+.gaussian-avatar{display:block;width:100%;height:auto;min-width:0;aspect-ratio:1/1;padding:0;overflow:hidden;border:1px solid color-mix(in srgb,var(--tier-color) 55%,var(--line));border-radius:6px;background:var(--panel-3);cursor:pointer;transition:transform .15s}
 .gaussian-avatar:hover{transform:translateY(-2px)}
 .gaussian-avatar-image,.gaussian-avatar .profile-initials{display:block;width:100%;height:100%;object-fit:cover;border:0;border-radius:5px;pointer-events:none}
 .gaussian-avatar .profile-initials{font:800 9px 'Manrope',sans-serif}
-.gaussian-bin-empty{color:var(--dim);font-size:9px}
+.gaussian-bin-empty{grid-column:1/-1;color:var(--dim);font-size:9px}
 .check-option input:disabled{opacity:.42;cursor:not-allowed}.check-option:has(input:disabled){opacity:.5}
-@media(max-width:600px){.setup-filter-explorer{min-height:220px;padding:14px}.setup-tag-category-list{max-height:42vh}.setup-tag-options{grid-template-columns:1fr;max-height:240px}.gaussian-panel{min-width:0}.gaussian-chart{overflow-x:hidden}.gaussian-chart .gaussian-curve{min-width:0!important;min-height:0}.gaussian-bins{min-width:0!important}.gaussian-bin{padding:5px 2px}.gaussian-bin-heading{gap:2px;flex-direction:column;align-items:center}.gaussian-bin-heading strong{font-size:10px}.gaussian-bin-heading span{font-size:7px}.gaussian-bin-avatars{gap:2px}.gaussian-avatar{flex-basis:22px;width:22px;height:22px}.pool-year-filter{grid-template-columns:1fr minmax(84px,.8fr)}}
+.gaussian-controls{display:flex;align-items:center;gap:8px}.gaussian-controls>label{font-size:10px;font-weight:700;color:var(--muted)}
+.gaussian-controls .select-input{width:auto;min-width:118px;min-height:34px;padding:0 9px;font-size:11px}
+.gaussian-spread-note{margin:-7px 0 10px;color:var(--dim);font-size:10px}
+.filter-logic-control,.pool-logic-control{display:grid;grid-template-columns:1fr minmax(150px,.6fr);align-items:center;gap:5px 10px;margin-bottom:12px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--panel-2)}
+.filter-logic-control>label,.pool-logic-control>span{font-size:10px;font-weight:800;color:var(--text)}
+.filter-logic-control .select-input,.pool-logic-control .select-input{min-height:34px;font-size:10px}
+.filter-logic-control>small,.pool-logic-control>small{grid-column:1/-1;color:var(--dim);font-size:9px;line-height:1.4}
+.no-match-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 13px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--danger) 30%,var(--line));border-radius:11px;background:color-mix(in srgb,var(--danger) 7%,var(--panel-2))}
+.no-match-notice>div{display:grid;gap:2px}.no-match-notice strong{font-size:11px;color:var(--danger)}.no-match-notice span{font-size:9px;color:var(--muted)}
+#pool-empty{display:grid;justify-items:center;gap:10px}
+@media(max-width:900px){.gaussian-bins{grid-template-columns:repeat(auto-fit,minmax(min(100%,112px),1fr));gap:7px}.gaussian-bin{padding:7px 6px}.gaussian-bin-heading{flex-direction:row;align-items:baseline}.gaussian-bin-heading strong{font-size:11px}.gaussian-bin-heading span{font-size:8px}.gaussian-bin-profiles{grid-template-columns:repeat(auto-fill,minmax(26px,1fr));gap:3px}}
+@media(max-width:600px){.setup-filter-explorer{min-height:220px;padding:14px}.setup-tag-category-list{max-height:42vh}.setup-tag-options{grid-template-columns:1fr;max-height:240px}.gaussian-panel{min-width:0}.gaussian-controls{gap:5px}.gaussian-controls>label{display:none}.gaussian-controls .select-input{min-width:100px;min-height:32px}.gaussian-panel .section-heading.compact{align-items:flex-start}.filter-logic-control,.pool-logic-control{grid-template-columns:1fr}.filter-logic-control>small,.pool-logic-control>small{grid-column:auto}.no-match-notice{align-items:flex-start;flex-direction:column}.no-match-notice .button{width:100%}.pool-year-filter{grid-template-columns:1fr minmax(84px,.8fr)}}
