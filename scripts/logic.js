@@ -1,5 +1,6 @@
 export const CATEGORY_LABELS = { party: 'Partia polityczna', ideology: 'Ideologia', figure: 'Figura polityczna', user: 'Użytkownik' };
 export const CATEGORY_PLURAL = { party: 'Partie polityczne', ideology: 'Ideologie', figure: 'Figury polityczne', user: 'Użytkownicy' };
+const profileTagRecordCache = new WeakMap();
 
 export function cleanText(value) {
   return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pl').trim();
@@ -23,6 +24,7 @@ function addStringTags(value, target, group = '') {
 }
 
 export function profileTagRecords(profile) {
+  if (profile && typeof profile === 'object' && profileTagRecordCache.has(profile)) return profileTagRecordCache.get(profile);
   const tags = [];
   addStringTags(profile?.tags, tags);
   addStringTags(profile?.tagGroups, tags);
@@ -31,7 +33,9 @@ export function profileTagRecords(profile) {
     const key = `${cleanText(tag.label)}|${tag.group}`;
     if (!unique.has(key)) unique.set(key, tag);
   }
-  return [...unique.values()];
+  const records = [...unique.values()];
+  if (profile && typeof profile === 'object') profileTagRecordCache.set(profile, records);
+  return records;
 }
 
 export function profileTags(profile) {
