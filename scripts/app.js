@@ -1,19 +1,18 @@
 import { loadProfiles } from './data.js';
 import { calculateCapacities, canPlaceInTier, gaussianWeights } from './gaussian.js';
-import { CATEGORY_LABELS, CATEGORY_PLURAL, cleanText, createFilter, createFilterGroup, makeTagIndex, matchesFilter, profileSearchText, profileTags } from './logic.js';
+import { CATEGORY_LABELS, cleanText, createFilter, createFilterGroup, availableTagFacets, matchesFilter, profileSearchText, profileTags } from './logic.js';
 import { calculateStatistics } from './statistics.js';
 import { makeInitialState, makeTier, normalizeState, readCurrent, readSaved, writeCurrent, writeSaved } from './storage.js';
 import { canvasBlob, renderExport } from './exporter.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const TYPE_ICONS = { party: '▦', ideology: '◈', figure: '♙', user: '◎' };
-const DEFAULT_CATEGORIES = ['party', 'ideology', 'figure', 'user'];
 const profilesById = new Map();
 let profiles = [];
-let tagIndex = [];
 let state = null;
 let setupFilter = createFilter();
+let activeSetupFacet = '';
+let activePoolFacet = '';
 let selectedProfileId = null;
 let pendingTierDeleteId = null;
 let toastTimer = 0;
@@ -105,8 +104,110 @@ function makeProfileCard(profile, { tierId = '', trash = false } = {}) {
 
 function selectedCategories(container) { return $$('input[type="checkbox"]', container).filter(input => input.checked).map(input => input.value); }
 
+function facetTags(filter, category) {
+  return filter.groups.find(group => group.category === category)?.tags || [];
+}
+
+function setFacetTags(filter, category, tags) {
+  const cleanTags = [...new Set(tags)];
+  const existing = filter.groups.find(group => group.category === category);
+  if (!cleanTags.length) {
+    filter.groups = filter.groups.filter(group => group.category !== category);
+  } else if (existing) {
+    existing.tags = cleanTags;
+    existing.logic = 'or';
+  } else {
+    filter.groups.push(createFilterGroup(category, cleanTags));
+  }
+  filter.groupJoin = 'and';
+}
+
+function migrateLegacyFilterGroups(filter, types) {
+  if (!filter || !(filter.groups || []).some(group => !group.category)) return;
+  const facets = availableTagFacets(profiles, types);
+  const categoryForTag = new Map();
+  facets.forEach(facet => facet.tags.forEach(tag => {
+    if (!categoryForTag.has(cleanText(tag))) categoryForTag.set(cleanText(tag), facet.name);
+  }));
+  const migrated = (filter.groups || []).filter(group => group.category);
+  for (const oldGroup of (filter.groups || []).filter(group => !group.category)) {
+    for (const tag of oldGroup.tags || []) {
+      const category = categoryForTag.get(cleanText(tag)) || 'Pozostałe tagi';
+      let group = migrated.find(item => item.category === category);
+      if (!group) { group = createFilterGroup(category); migrated.push(group); }
+      if (!group.tags.some(item => cleanText(item) === cleanText(tag))) group.tags.push(tag);
+      group.logic = oldGroup.logic === 'and' ? 'and' : 'or';
+    }
+  }
+  filter.groups = migrated;
+  filter.groupJoin = 'and';
+}
+
+function renderSetupExplorer() {
+  const explorer = $('#setup-filter-explorer');
+  const welcome = $('#setup-welcome');
+  const facets = availableTagFacets(profiles, setupFilter.categories);
+  const names = new Set(facets.map(item => item.name));
+  setupFilter.groups = (setupFilter.groups || []).filter(group => group.category && names.has(group.category));
+  welcome.hidden = setupFilter.categories.length > 0;
+  explorer.hidden = !setupFilter.categories.length;
+  const facet = facets.find(item => item.name === activeSetupFacet);
+  if (!facet) activeSetupFacet = '';
+  $('#setup-facet-list').hidden = !!activeSetupFacet;
+  $('#setup-facet-tags').hidden = !activeSetupFacet;
+  const list = $('#setup-tag-categories');
+  list.replaceChildren();
+  facets.forEach(item => {
+    const selected = facetTags(setupFilter, item.name);
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'setup-tag-category';
+    button.setAttribute('aria-label', `${item.name}, ${selected.length} wybranych tagów z ${item.tags.length}`);
+    const name = document.createElement('strong'); name.textContent = item.name;
+    const count = document.createElement('span'); count.textContent = selected.length ? `${selected.length} / ${item.tags.length}` : `${item.tags.length} tagów`;
+    const arrow = document.createElement('span'); arrow.className = 'facet-arrow'; arrow.textContent = '→';
+    button.append(name, count, arrow);
+    button.addEventListener('click', () => { activeSetupFacet = item.name; $('#setup-tag-search').value = ''; renderSetupExplorer(); });
+    list.append(button);
+  });
+  if (activeSetupFacet) renderSetupFacetTags();
+}
+
+function renderSetupFacetTags() {
+  const facet = availableTagFacets(profiles, setupFilter.categories).find(item => item.name === activeSetupFacet);
+  const root = $('#setup-tag-options');
+  root.replaceChildren();
+  if (!facet) return;
+  $('#setup-facet-title').textContent = facet.name;
+  const query = cleanText($('#setup-tag-search').value);
+  const selected = new Set(facetTags(setupFilter, facet.name).map(cleanText));
+  const visible = facet.tags.filter(tag => !query || cleanText(tag).includes(query));
+  if (!visible.length) { root.textContent = 'Brak pasujących tagów.'; return; }
+  visible.forEach(tag => {
+    const label = document.createElement('label'); label.className = 'facet-tag-option';
+    const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = tag; checkbox.checked = selected.has(cleanText(tag));
+    const text = document.createElement('span'); text.textContent = tag;
+    label.append(checkbox, text); root.append(label);
+  });
+}
+
+function handleSetupCategoriesChange() {
+  setupFilter.categories = selectedCategories($('#setup-view .category-grid'));
+  migrateLegacyFilterGroups(setupFilter, setupFilter.categories);
+  renderSetupExplorer();
+  updateSetupCount();
+}
+
+function clearSetupFilters() {
+  setupFilter.groups = [];
+  setupFilter.year = '';
+  $('#setup-year').value = '';
+  $('#setup-tag-search').value = '';
+  renderSetupExplorer();
+  updateSetupCount();
+}
+
 function updateSetupCount() {
-  const count = profiles.filter(profile => matchesFilter(profile, setupFilter)).length;
+  const count = setupFilter.categories.length ? profiles.filter(profile => matchesFilter(profile, setupFilter)).length : 0;
   $('#setup-count').textContent = String(count);
   $('#start-ranking').disabled = count === 0 || !setupFilter.categories.length;
   const yearValid = !setupFilter.year || /^\d{1,4}(?:\s*[-–—]\s*\d{1,4})?$/.test(setupFilter.year.trim());
@@ -115,67 +216,10 @@ function updateSetupCount() {
   $('#setup-error').textContent = !setupFilter.categories.length ? 'Wybierz przynajmniej jedną kategorię.' : !yearValid ? 'Format roku jest nieprawidłowy.' : '';
 }
 
-function renderFilterBuilder(container, filter, onChange) {
-  container.replaceChildren();
-  filter.groups.forEach((group, index) => {
-    const card = document.createElement('section'); card.className = 'filter-group';
-    const heading = document.createElement('div'); heading.className = 'filter-group-heading';
-    const label = document.createElement('strong'); label.textContent = `Grupa ${index + 1}`;
-    const logic = document.createElement('select'); logic.className = 'select-input'; logic.setAttribute('aria-label', `Operator w grupie ${index + 1}`);
-    logic.innerHTML = '<option value="or">OR — dowolny tag</option><option value="and">AND — wszystkie tagi</option>';
-    logic.value = group.logic === 'and' ? 'and' : 'or';
-    logic.addEventListener('change', () => { group.logic = logic.value; onChange(); });
-    const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.title = 'Usuń grupę'; remove.setAttribute('aria-label', `Usuń grupę ${index + 1}`);
-    remove.addEventListener('click', () => { filter.groups = filter.groups.filter(item => item.id !== group.id); renderFilterBuilder(container, filter, onChange); onChange(); });
-    heading.append(label, logic, remove); card.append(heading);
-    const searchWrap = document.createElement('div'); searchWrap.className = 'tag-search-wrap';
-    const search = document.createElement('input'); search.className = 'text-input'; search.type = 'search'; search.placeholder = 'Wpisz nazwę tagu…'; search.setAttribute('aria-label', `Szukaj tagów dla grupy ${index + 1}`);
-    const suggestions = document.createElement('div'); suggestions.className = 'tag-suggestions'; suggestions.hidden = true;
-    searchWrap.append(search, suggestions); card.append(searchWrap);
-    const chips = document.createElement('div'); chips.className = 'filter-chips';
-    if (!group.tags.length) { const hint = document.createElement('span'); hint.className = 'empty-chip-hint'; hint.textContent = 'Nie wybrano tagów.'; chips.append(hint); }
-    group.tags.forEach(tag => {
-      const chip = document.createElement('span'); chip.className = 'filter-chip';
-      const label = document.createElement('span'); label.textContent = tag;
-      const removeTag = document.createElement('button'); removeTag.type = 'button'; removeTag.textContent = '×'; removeTag.setAttribute('aria-label', `Usuń tag ${tag}`);
-      removeTag.addEventListener('click', () => { group.tags = group.tags.filter(item => cleanText(item) !== cleanText(tag)); renderFilterBuilder(container, filter, onChange); onChange(); });
-      chip.append(label, removeTag); chips.append(chip);
-    });
-    card.append(chips);
-
-    const refreshSuggestions = () => {
-      const query = cleanText(search.value);
-      if (!query) { suggestions.hidden = true; suggestions.replaceChildren(); return; }
-      const used = new Set(group.tags.map(cleanText));
-      const matches = tagIndex.filter(item => cleanText(item.label).includes(query) && !used.has(cleanText(item.label))).slice(0, 12);
-      suggestions.replaceChildren();
-      if (!matches.length) { suggestions.hidden = true; return; }
-      suggestions.hidden = false;
-      matches.forEach(item => {
-        const option = document.createElement('button'); option.type = 'button'; option.className = 'tag-suggestion';
-        const name = document.createElement('span'); name.textContent = item.label;
-        const origin = document.createElement('small'); origin.textContent = item.groups[0] || CATEGORY_PLURAL[item.types[0]] || 'Tag';
-        option.append(name, origin);
-        option.addEventListener('pointerdown', event => event.preventDefault());
-        option.addEventListener('click', () => {
-          group.tags.push(item.label);
-          renderFilterBuilder(container, filter, onChange);
-          onChange();
-        });
-        suggestions.append(option);
-      });
-    };
-    search.addEventListener('input', refreshSuggestions);
-    search.addEventListener('focus', refreshSuggestions);
-    search.addEventListener('blur', () => setTimeout(() => { suggestions.hidden = true; }, 120));
-    container.append(card);
-  });
-}
-
 function syncSetupFilterFromControls() {
   setupFilter.categories = selectedCategories($('#setup-view .category-grid'));
   setupFilter.year = $('#setup-year').value.trim();
-  setupFilter.groupJoin = $('#setup-group-join').value;
+  setupFilter.groupJoin = 'and';
   updateSetupCount();
 }
 
@@ -206,11 +250,12 @@ function showSetup() {
     setupFilter = clone(state.initialFilters || createFilter());
     $$('#setup-view .category-grid input').forEach(input => { input.checked = setupFilter.categories.includes(input.value); });
     $('#setup-year').value = setupFilter.year || '';
-    $('#setup-group-join').value = setupFilter.groupJoin || 'and';
     $('#setup-title').value = state.title || 'Moja NeoLista';
     const mode = $('input[name="setup-mode"][value="gaussian"]');
     if (mode) mode.checked = state.mode === 'gaussian';
-    renderFilterBuilder($('#setup-groups'), setupFilter, updateSetupCount);
+    activeSetupFacet = '';
+    migrateLegacyFilterGroups(setupFilter, setupFilter.categories);
+    renderSetupExplorer();
     syncSetupFilterFromControls();
   }
 }
@@ -221,9 +266,59 @@ function getVisiblePoolProfiles() {
   return (state.participantIds || []).filter(id => !state.removedIds.includes(id) && !state.trashIds.includes(id) && !assigned.has(id))
     .map(id => profilesById.get(id)).filter(Boolean)
     .filter(profile => matchesFilter(profile, state.poolFilters))
-    .filter(profile => state.poolCategory === 'all' || profile.type === state.poolCategory)
     .filter(profile => !search || profileSearchText(profile).includes(search))
     .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+}
+
+function renderPoolTagOptions() {
+  const root = $('#pool-tag-options');
+  const facets = availableTagFacets(profiles, state.initialFilters?.categories || state.poolFilters.categories || []);
+  const facet = facets.find(item => item.name === activePoolFacet);
+  $('#pool-tag-search-wrap').hidden = !facet;
+  root.replaceChildren();
+  root.hidden = !facet;
+  if (!facet) return;
+  const query = cleanText($('#pool-tag-search').value);
+  const selected = new Set(facetTags(state.poolFilters, facet.name).map(cleanText));
+  const visible = facet.tags.filter(tag => !query || cleanText(tag).includes(query));
+  if (!visible.length) { root.textContent = 'Brak pasujących tagów.'; return; }
+  visible.forEach(tag => {
+    const label = document.createElement('label'); label.className = 'facet-tag-option pool-facet-tag-option';
+    const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = tag; checkbox.checked = selected.has(cleanText(tag));
+    const text = document.createElement('span'); text.textContent = tag;
+    label.append(checkbox, text); root.append(label);
+  });
+}
+
+function renderPoolTagFilter() {
+  const types = state.initialFilters?.categories || state.poolFilters.categories || [];
+  state.poolFilters.categories = [...types];
+  migrateLegacyFilterGroups(state.poolFilters, types);
+  const facets = availableTagFacets(profiles, types);
+  const select = $('#pool-tag-group');
+  const current = activePoolFacet;
+  select.replaceChildren(new Option('Wybierz kategorię tagów…', ''));
+  facets.forEach(facet => select.append(new Option(`${facet.name} · ${facet.tags.length}`, facet.name)));
+  activePoolFacet = facets.some(item => item.name === current) ? current : '';
+  select.value = activePoolFacet;
+  $('#pool-tag-search-wrap').hidden = !activePoolFacet;
+  const chips = $('#pool-selected-tags');
+  chips.replaceChildren();
+  state.poolFilters.groups.forEach(group => group.tags.forEach(tag => {
+    const chip = document.createElement('span'); chip.className = 'filter-chip';
+    const text = document.createElement('span'); text.textContent = `${group.category}: ${tag}`;
+    const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', `Usuń filtr ${tag}`);
+    remove.addEventListener('click', () => {
+      setFacetTags(state.poolFilters, group.category, group.tags.filter(item => cleanText(item) !== cleanText(tag)));
+      renderAll(); updateEditorAddMatches();
+    });
+    chip.append(text, remove); chips.append(chip);
+  }));
+  $('#pool-year').value = state.poolFilters.year || '';
+  const valid = !state.poolFilters.year || /^\d{1,4}(?:\s*[-–—]\s*\d{1,4})?$/.test(state.poolFilters.year.trim());
+  $('#pool-year-hint').textContent = valid ? 'Dopasuj daty życia lub aktywności.' : 'Wpisz rok, np. 1950, albo zakres 1900–1950.';
+  $('#pool-year-hint').classList.toggle('invalid-hint', !valid);
+  renderPoolTagOptions();
 }
 
 function renderPool() {
@@ -280,18 +375,16 @@ function renderGaussian() {
   const capacities = calculateCapacities(count, state.tiers.length, tierCounts());
   $('#gaussian-total').textContent = `${count} uczestników`;
   const chart = $('#gaussian-chart');
-  const width = 900, height = 152, left = 26, right = 26, top = 12, base = 112;
+  const width = 900, height = 132, left = 18, right = 18, top = 12, base = 102;
   const plotWidth = width - left - right;
   const step = plotWidth / state.tiers.length;
   const weights = gaussianWeights(state.tiers.length);
   const maxWeight = Math.max(...weights, 1);
-  let markup = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Krzywa Gaussa wraz z liczbą profili na poziomach">`;
+  let markup = `<svg class="gaussian-curve" viewBox="0 0 ${width} ${height}" role="img" aria-label="Krzywa Gaussa i zaznaczone poziomy">`;
   state.tiers.forEach((tier, index) => {
     const x = left + index * step;
-    markup += `<rect x="${x}" y="${top}" width="${step}" height="${base - top}" fill="${escapeHtml(tier.color)}" opacity=".1"/>`;
-    markup += `<line x1="${x}" y1="${top}" x2="${x}" y2="${base}" stroke="${escapeHtml(tier.color)}" opacity=".34" stroke-dasharray="3 5"/>`;
-    const barHeight = count ? Math.min(20, (tierCounts()[index] / count) * 55) : 0;
-    markup += `<rect x="${x + step * .38}" y="${base - barHeight}" width="${step * .24}" height="${barHeight}" rx="4" fill="${escapeHtml(tier.color)}" opacity=".8"/>`;
+    markup += `<rect x="${x}" y="${top}" width="${step}" height="${base - top}" fill="${escapeHtml(tier.color)}" opacity=".075"/>`;
+    markup += `<line x1="${x}" y1="${top + 8}" x2="${x}" y2="${base}" stroke="${escapeHtml(tier.color)}" opacity=".24"/>`;
   });
   let points = [];
   const sampleCount = 100;
@@ -301,26 +394,50 @@ function renderGaussian() {
     const low = Math.floor(scaled), high = Math.min(state.tiers.length - 1, low + 1), fraction = scaled - low;
     const weight = weights[low] * (1 - fraction) + weights[high] * fraction;
     const x = left + normalized * plotWidth;
-    const y = base - (weight / maxWeight) * (base - top - 4);
+    const y = base - (weight / maxWeight) * (base - top - 12);
     points.push(`${sample === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`);
   }
   const curve = `${points.join(' ')} L${left + plotWidth} ${base} L${left} ${base} Z`;
   markup += `<path d="${curve}" fill="#9ce7c7" opacity=".13"/><path d="${points.join(' ')}" fill="none" stroke="#9ce7c7" stroke-width="3" stroke-linecap="round"/>`;
   state.tiers.forEach((tier, index) => {
     const x = left + (index + .5) * step;
-    const y = base - (weights[index] / maxWeight) * (base - top - 4);
-    markup += `<circle cx="${x}" cy="${y}" r="4" fill="${escapeHtml(tier.color)}" stroke="#141923" stroke-width="2"/>`;
+    const y = base - (weights[index] / maxWeight) * (base - top - 12);
+    markup += `<circle cx="${x}" cy="${y}" r="5" fill="${escapeHtml(tier.color)}" stroke="#141923" stroke-width="2"/>`;
   });
   markup += '</svg>';
-  chart.innerHTML = markup;
-  const legend = $('#capacity-legend'); legend.replaceChildren(...state.tiers.map((tier, index) => {
-    const item = document.createElement('div'); item.className = 'capacity-item';
-    const heading = document.createElement('div'); heading.className = 'capacity-item-top';
-    const dot = document.createElement('i'); dot.className = 'tier-dot'; dot.style.backgroundColor = tier.color;
-    const name = document.createElement('span'); name.textContent = `${tier.name} · ${(state.assignments[tier.id] || []).length}/${capacities[index]}`;
-    const text = document.createElement('small'); text.textContent = capacities[index] ? `${Math.round(capacities[index] / Math.max(1, count) * 100)}% miejsc` : '0 miejsc';
-    heading.append(dot, name); item.append(heading, text); return item;
-  }));
+  chart.replaceChildren();
+  chart.insertAdjacentHTML('afterbegin', markup);
+  const bins = document.createElement('div'); bins.className = 'gaussian-bins';
+  bins.style.gridTemplateColumns = `repeat(${state.tiers.length}, minmax(0, 1fr))`;
+  const compactChart = window.matchMedia('(max-width: 600px)').matches;
+  bins.style.minWidth = compactChart ? '0' : `${state.tiers.length * 104}px`;
+  chart.querySelector('svg').style.minWidth = compactChart ? '0' : `${state.tiers.length * 104}px`;
+  state.tiers.forEach((tier, index) => {
+    const ids = state.assignments[tier.id] || [];
+    const bin = document.createElement('section'); bin.className = 'gaussian-bin';
+    bin.style.setProperty('--tier-color', tier.color);
+    bin.dataset.dropTarget = `tier:${tier.id}`;
+    bin.setAttribute('aria-label', `${tier.name}: ${ids.length} z ${capacities[index]} miejsc`);
+    const heading = document.createElement('div'); heading.className = 'gaussian-bin-heading';
+    const name = document.createElement('strong'); name.textContent = tier.name;
+    const number = document.createElement('span'); number.textContent = `${ids.length} / ${capacities[index]}`;
+    heading.append(name, number);
+    const meter = document.createElement('span'); meter.className = 'gaussian-bin-meter';
+    const fill = document.createElement('i'); fill.style.width = `${capacities[index] ? Math.min(100, ids.length / capacities[index] * 100) : 0}%`;
+    meter.append(fill);
+    const avatars = document.createElement('div'); avatars.className = 'gaussian-bin-avatars';
+    ids.forEach(id => {
+      const profile = profilesById.get(id); if (!profile) return;
+      const avatar = document.createElement('button'); avatar.type = 'button'; avatar.className = 'gaussian-avatar';
+      avatar.dataset.profileId = id; avatar.dataset.dropTarget = `tier:${tier.id}`;
+      avatar.title = profile.name; avatar.setAttribute('aria-label', `${profile.name}, poziom ${tier.name}`);
+      avatar.append(makeAvatar(profile, 'gaussian-avatar-image'));
+      avatars.append(avatar);
+    });
+    if (!ids.length) { const empty = document.createElement('span'); empty.className = 'gaussian-bin-empty'; empty.textContent = 'Puste'; avatars.append(empty); }
+    bin.append(heading, meter, avatars); bins.append(bin);
+  });
+  chart.append(bins);
 }
 
 function renderStats() {
@@ -372,8 +489,7 @@ function renderAll() {
   $('#ranking-title').value = state.title;
   $('#mode-switch').value = state.mode;
   $('#pool-search').value = state.poolSearch || '';
-  $('#pool-category').value = state.poolCategory || 'all';
-  renderTierList(); renderGaussian(); renderPool(); renderTrash(); renderStats();
+  renderTierList(); renderGaussian(); renderPoolTagFilter(); renderPool(); renderTrash(); renderStats(); updateEditorAddMatches();
   persist();
 }
 
@@ -397,30 +513,8 @@ function openProfileDetails(profile) {
   $('#details-dialog').showModal();
 }
 
-function updateCategoryFilters(container, filter, renderer) {
-  const categories = selectedCategories(container);
-  if (!categories.length) {
-    const first = $('input[type="checkbox"]', container);
-    if (first) first.checked = true;
-  }
-  filter.categories = selectedCategories(container);
-  renderer();
-}
-
-function syncEditorFilterFromControls() {
-  if (!state) return;
-  state.poolFilters.categories = selectedCategories($('.filter-category-grid'));
-  state.poolFilters.year = $('#editor-year').value.trim();
-  state.poolFilters.groupJoin = $('#editor-group-join').value;
-  renderPool(); persist();
-  const valid = !state.poolFilters.year || /^\d{1,4}(?:\s*[-–—]\s*\d{1,4})?$/.test(state.poolFilters.year);
-  $('#editor-year-hint').textContent = valid ? 'Daty życia figur i historyczne okresy aktywności partii.' : 'Wpisz rok lub zakres, np. 1900–1950.';
-  $('#editor-year-hint').classList.toggle('invalid-hint', !valid);
-  updateEditorAddMatches();
-}
-
 function updateEditorAddMatches() {
-  const button = $('#editor-add-matches');
+  const button = $('#pool-add-matches');
   if (!button || !state) return;
   const existing = new Set(state.participantIds);
   const removed = new Set(state.removedIds);
@@ -438,16 +532,6 @@ function addMatchingProfiles() {
   renderAll();
   updateEditorAddMatches();
   showToast(`Dodano ${matches.length} profili do rankingu. Limity Gaussa zostały przeliczone.`);
-}
-
-function openFilterDialog() {
-  const filter = state.poolFilters;
-  $$('.filter-category-grid input').forEach(input => { input.checked = filter.categories.includes(input.value); });
-  $('#editor-year').value = filter.year || '';
-  $('#editor-group-join').value = filter.groupJoin || 'and';
-  renderFilterBuilder($('#editor-groups'), filter, syncEditorFilterFromControls);
-  updateEditorAddMatches();
-  $('#filters-dialog').showModal();
 }
 
 function renderTierSettings() {
@@ -685,12 +769,15 @@ function downloadFile(blob, filename) {
 
 async function refreshExportPreview() {
   const revision = ++exportRevision;
+  const gaussianOption = $('#export-gaussian');
+  gaussianOption.disabled = state.mode !== 'gaussian';
+  if (gaussianOption.disabled) gaussianOption.checked = false;
   const [width, height] = $('#export-size').value.split('x').map(Number);
   const canvas = $('#export-canvas');
   $('#export-status').textContent = 'Przygotowuję podgląd…';
   try {
-    const summary = await renderExport(canvas, state, profilesById, { width, height, names: $('#export-names').checked, date: $('#export-date').checked });
-    if (revision === exportRevision) $('#export-status').textContent = `Podgląd ${summary.width} × ${summary.height} · ${summary.profileCount} profili.`;
+    const summary = await renderExport(canvas, state, profilesById, { width, height, names: $('#export-names').checked, date: $('#export-date').checked, showGaussian: gaussianOption.checked });
+    if (revision === exportRevision) $('#export-status').textContent = `Podgląd ${summary.width} × ${summary.height} · ${summary.profileCount} profili${summary.gaussianIncluded ? ' · wykres Gaussa' : ''}.`;
   } catch (error) {
     if (revision === exportRevision) $('#export-status').textContent = error.message || 'Nie udało się przygotować podglądu.';
   }
@@ -743,22 +830,54 @@ function bindEvents() {
     localStorage.setItem('neolista.theme', document.documentElement.classList.contains('light') ? 'light' : 'dark');
     $('#theme-toggle').textContent = document.documentElement.classList.contains('light') ? '☾' : '☼';
   });
-  $('#setup-view .category-grid').addEventListener('change', syncSetupFilterFromControls);
+  $('#setup-view .category-grid').addEventListener('change', handleSetupCategoriesChange);
   $('#setup-year').addEventListener('input', syncSetupFilterFromControls);
-  $('#setup-group-join').addEventListener('change', syncSetupFilterFromControls);
-  $('#setup-add-group').addEventListener('click', () => { setupFilter.groups.push(createFilterGroup()); renderFilterBuilder($('#setup-groups'), setupFilter, updateSetupCount); updateSetupCount(); });
-  $('#setup-clear-filters').addEventListener('click', () => {
-    setupFilter.year = ''; setupFilter.groups = [];
-    $('#setup-year').value = '';
-    renderFilterBuilder($('#setup-groups'), setupFilter, updateSetupCount); updateSetupCount();
+  $('#setup-facet-back').addEventListener('click', () => { activeSetupFacet = ''; renderSetupExplorer(); });
+  $('#setup-tag-search').addEventListener('input', renderSetupFacetTags);
+  $('#setup-tag-options').addEventListener('change', event => {
+    if (!event.target.matches('input[type="checkbox"]')) return;
+    const category = activeSetupFacet;
+    const chosen = new Map(facetTags(setupFilter, category).map(tag => [cleanText(tag), tag]));
+    $$('#setup-tag-options input[type="checkbox"]').forEach(input => {
+      if (input.checked) chosen.set(cleanText(input.value), input.value);
+      else chosen.delete(cleanText(input.value));
+    });
+    setFacetTags(setupFilter, category, [...chosen.values()]);
+    renderSetupExplorer();
+    updateSetupCount();
   });
+  $('#setup-clear-tags').addEventListener('click', clearSetupFilters);
   $('#start-ranking').addEventListener('click', startNewRanking);
   $('#back-to-setup').addEventListener('click', showSetup);
   $('#ranking-title').addEventListener('input', () => { state.title = $('#ranking-title').value; persist(); });
   $('#mode-switch').addEventListener('change', () => updateMode($('#mode-switch').value));
   $('#pool-search').addEventListener('input', () => { state.poolSearch = $('#pool-search').value; renderPool(); persist(); });
-  $('#pool-category').addEventListener('change', () => { state.poolCategory = $('#pool-category').value; renderPool(); persist(); });
-  $('#pool-filter-reset').addEventListener('click', () => { state.poolSearch = ''; state.poolCategory = 'all'; $('#pool-search').value = ''; $('#pool-category').value = 'all'; renderPool(); persist(); });
+  $('#pool-tag-group').addEventListener('change', () => { activePoolFacet = $('#pool-tag-group').value; $('#pool-tag-search').value = ''; renderPoolTagOptions(); });
+  $('#pool-tag-search').addEventListener('input', renderPoolTagOptions);
+  $('#pool-tag-options').addEventListener('change', event => {
+    if (!event.target.matches('input[type="checkbox"]')) return;
+    const category = activePoolFacet;
+    const chosen = new Map(facetTags(state.poolFilters, category).map(tag => [cleanText(tag), tag]));
+    $$('#pool-tag-options input[type="checkbox"]').forEach(input => {
+      if (input.checked) chosen.set(cleanText(input.value), input.value);
+      else chosen.delete(cleanText(input.value));
+    });
+    setFacetTags(state.poolFilters, category, [...chosen.values()]);
+    renderAll(); updateEditorAddMatches();
+  });
+  $('#pool-year').addEventListener('input', () => {
+    state.poolFilters.year = $('#pool-year').value.trim();
+    const valid = !state.poolFilters.year || /^\d{1,4}(?:\s*[-–—]\s*\d{1,4})?$/.test(state.poolFilters.year);
+    $('#pool-year-hint').textContent = valid ? 'Dopasuj daty życia lub aktywności.' : 'Wpisz rok, np. 1950, albo zakres 1900–1950.';
+    $('#pool-year-hint').classList.toggle('invalid-hint', !valid);
+    renderPool(); updateEditorAddMatches(); persist();
+  });
+  $('#pool-filter-reset').addEventListener('click', () => {
+    state.poolSearch = ''; state.poolFilters.groups = []; state.poolFilters.year = '';
+    activePoolFacet = ''; $('#pool-search').value = ''; $('#pool-tag-search').value = '';
+    renderAll(); persist();
+  });
+  $('#pool-add-matches').addEventListener('click', addMatchingProfiles);
   $('#pool-grid').addEventListener('click', event => {
     if (Date.now() < suppressCardClickUntil) return;
     const card = event.target.closest('.profile-card'); if (!card) return;
@@ -789,21 +908,23 @@ function bindEvents() {
     if (action) { action.dataset.action === 'restore' ? restoreProfile(action.dataset.profileId) : permanentlyRemove(action.dataset.profileId); return; }
     const card = event.target.closest('.profile-card'); const profile = profilesById.get(card?.dataset.profileId); if (profile) openProfileDetails(profile);
   });
+  $('#gaussian-chart').addEventListener('click', event => {
+    const avatar = event.target.closest('.gaussian-avatar');
+    const profile = profilesById.get(avatar?.dataset.profileId);
+    if (profile) openProfileDetails(profile);
+  });
   $('#restore-all').addEventListener('click', () => { state.trashIds = []; renderAll(); showToast('Wszystkie profile wróciły do puli.'); });
-  $('#open-filters').addEventListener('click', openFilterDialog);
-  $('.filter-category-grid').addEventListener('change', () => updateCategoryFilters($('.filter-category-grid'), state.poolFilters, syncEditorFilterFromControls));
-  $('#editor-year').addEventListener('input', syncEditorFilterFromControls);
-  $('#editor-group-join').addEventListener('change', syncEditorFilterFromControls);
-  $('#editor-add-group').addEventListener('click', () => { state.poolFilters.groups.push(createFilterGroup()); renderFilterBuilder($('#editor-groups'), state.poolFilters, syncEditorFilterFromControls); syncEditorFilterFromControls(); });
-  $('#editor-clear-filters').addEventListener('click', () => { state.poolFilters.year = ''; state.poolFilters.groups = []; $('#editor-year').value = ''; renderFilterBuilder($('#editor-groups'), state.poolFilters, syncEditorFilterFromControls); syncEditorFilterFromControls(); });
-  $('#editor-add-matches').addEventListener('click', addMatchingProfiles);
   $('#open-settings').addEventListener('click', () => { renderTierSettings(); $('#settings-dialog').showModal(); });
   $('#add-tier').addEventListener('click', addTier);
   $('#confirm-delete-tier').addEventListener('click', confirmTierDelete);
   $('#settings-dialog').addEventListener('close', () => { renderAll(); });
   $('#delete-tier-dialog').addEventListener('close', () => { pendingTierDeleteId = null; });
-  $('#open-export').addEventListener('click', () => { $('#export-dialog').showModal(); refreshExportPreview(); });
-  ['export-size', 'export-names', 'export-date'].forEach(id => $(`#${id}`).addEventListener('change', refreshExportPreview));
+  $('#open-export').addEventListener('click', () => {
+    $('#export-gaussian').checked = state.mode === 'gaussian';
+    $('#export-gaussian').disabled = state.mode !== 'gaussian';
+    $('#export-dialog').showModal(); refreshExportPreview();
+  });
+  ['export-size', 'export-names', 'export-date', 'export-gaussian'].forEach(id => $(`#${id}`).addEventListener('change', refreshExportPreview));
   $('#download-export').addEventListener('click', downloadPng);
   $('#copy-export').addEventListener('click', copyPng);
   $('#open-save').addEventListener('click', () => { populateSavedList(); $('#save-status').textContent = ''; $('#save-dialog').showModal(); });
@@ -848,7 +969,6 @@ async function boot() {
     const loaded = await loadProfiles();
     profiles = loaded.profiles;
     profiles.forEach(profile => profilesById.set(profile.id, profile));
-    tagIndex = makeTagIndex(profiles);
     $('#data-status').textContent = `${profiles.length} profili w bazie`;
     state = readCurrent();
     if (state) {
@@ -856,8 +976,12 @@ async function boot() {
       if (!state.participantIds.length) state = null;
     }
     setupFilter = state ? clone(state.initialFilters || createFilter()) : createFilter();
-    renderFilterBuilder($('#setup-groups'), setupFilter, updateSetupCount);
-    if (state) { showEditor(); renderAll(); } else updateSetupCount();
+    if (state) {
+      migrateLegacyFilterGroups(setupFilter, setupFilter.categories);
+      state.initialFilters = clone(setupFilter);
+      if (state.poolFilters) migrateLegacyFilterGroups(state.poolFilters, setupFilter.categories);
+      showEditor(); renderAll();
+    } else { renderSetupExplorer(); updateSetupCount(); }
     bindEvents();
   } catch (error) {
     $('#data-status').textContent = 'Nie udało się wczytać bazy profili';
