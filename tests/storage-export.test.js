@@ -58,3 +58,30 @@ test('Gaussian PNG export includes the live tier distribution and profile avatar
   const standard = await renderExport(canvas, state, profiles, { width: 1080, height: 1350, names: true, date: false, showGaussian: true });
   assert.equal(standard.gaussianIncluded, false);
 });
+
+test('Gaussian PNG export lays every assigned profile into bin rows without a hidden-profile badge', async () => {
+  const labels = [];
+  const avatarCells = [];
+  const panelBoxes = [];
+  const context = {
+    beginPath() {}, roundRect(x, y, width, height) {
+      if (width === height && width < 100) avatarCells.push([x, y, width]);
+      else if (width > 100 && height > 100) panelBoxes.push([x, y, width, height]);
+    },
+    fill() {}, stroke() {}, moveTo() {}, lineTo() {}, fillRect() {},
+    fillText(value) { labels.push(String(value)); },
+    createLinearGradient() { return { addColorStop() {} }; }
+  };
+  const canvas = { width: 0, height: 0, getContext() { return context; } };
+  const tiers = [{ id: 's', name: 'S', color: '#ff7487' }, { id: 'c', name: 'C', color: '#a8dd8b' }, { id: 'f', name: 'F', color: '#a995ed' }];
+  const ids = Array.from({ length: 437 }, (_, index) => `profile-${index}`);
+  const state = { mode: 'gaussian', title: 'Many profiles', tiers, participantIds: ids, trashIds: [], removedIds: [], assignments: { s: [], c: ids, f: [] } };
+  const profiles = new Map(ids.map((id, index) => [id, { name: `Profile ${index}`, logo: '' }]));
+  const result = await renderExport(canvas, state, profiles, { width: 1080, height: 607, names: true, date: false, showGaussian: true });
+  assert.equal(result.profileCount, ids.length);
+  assert.equal(result.gaussianIncluded, true);
+  assert.equal(avatarCells.length, ids.length);
+  assert.ok(panelBoxes[0][3] <= canvas.height - panelBoxes[0][1] - 18);
+  ids.forEach((_, index) => assert.ok(labels.includes(`Profile ${index}`)));
+  assert.ok(labels.every(label => !/^\+\d+$/.test(label)));
+});
