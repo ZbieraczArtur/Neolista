@@ -12,13 +12,14 @@ const storage = await import('../scripts/storage.js');
 const { renderExport } = await import('../scripts/exporter.js');
 
 test('current and named rankings can be saved and restored from browser storage', () => {
-  const state = storage.makeInitialState(['party:one', 'ideology:two'], { title: 'Test', mode: 'gaussian' });
+  const state = storage.makeInitialState(['party:one', 'ideology:two'], { title: 'Test', mode: 'gaussian', gaussianSpread: 1.35 });
   const tierId = state.tiers[2].id;
   state.assignments[tierId].push('party:one');
   storage.writeCurrent(state);
   const restored = storage.readCurrent();
   assert.equal(restored.title, 'Test');
   assert.equal(restored.mode, 'gaussian');
+  assert.equal(restored.gaussianSpread, 1.35);
   assert.deepEqual(restored.assignments[tierId], ['party:one']);
   storage.writeSaved([{ ...state, savedId: 'snapshot-1' }]);
   assert.equal(storage.readSaved()[0].savedId, 'snapshot-1');
@@ -48,7 +49,7 @@ test('Gaussian PNG export includes the live tier distribution and profile avatar
   };
   const canvas = { width: 0, height: 0, getContext() { return context; } };
   const tiers = [{ id: 's', name: 'S', color: '#ff7487' }, { id: 'c', name: 'C', color: '#a8dd8b' }, { id: 'f', name: 'F', color: '#a995ed' }];
-  const state = { mode: 'gaussian', title: 'Gauss', tiers, participantIds: ['a', 'b', 'c'], trashIds: [], removedIds: [], assignments: { s: ['a'], c: ['b'], f: ['c'] } };
+  const state = { mode: 'gaussian', gaussianSpread: 1.35, title: 'Gauss', tiers, participantIds: ['a', 'b', 'c'], trashIds: [], removedIds: [], assignments: { s: ['a'], c: ['b'], f: ['c'] } };
   const profiles = new Map([['a', { name: 'Profil A', logo: '' }], ['b', { name: 'Profil B', logo: '' }], ['c', { name: 'Profil C', logo: '' }]]);
   const result = await renderExport(canvas, state, profiles, { width: 1080, height: 1350, names: true, date: false, showGaussian: true });
   assert.equal(result.gaussianIncluded, true);
