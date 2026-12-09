@@ -115,6 +115,11 @@ export function matchesFilter(profile, filter) {
   const groups = (filter?.groups || []).filter(group => (group.tags || []).length);
   if (!groups.length) return true;
   const own = new Set(profileTagRecords(profile).map(tag => cleanText(tag.label)));
+  if (filter.tagLogic === 'or' || filter.tagLogic === 'and') {
+    const selectedTags = groups.flatMap(group => group.tags);
+    const matches = selectedTags.map(tag => own.has(cleanText(tag)));
+    return filter.tagLogic === 'and' ? matches.every(Boolean) : matches.some(Boolean);
+  }
   const groupResults = groups.map(group => {
     const tests = group.tags.map(tag => own.has(cleanText(tag)));
     return group.logic === 'and' ? tests.every(Boolean) : tests.some(Boolean);
@@ -123,7 +128,7 @@ export function matchesFilter(profile, filter) {
 }
 
 export function createFilter(categories = []) {
-  return { categories: [...categories], year: '', groupJoin: 'and', groups: [] };
+  return { categories: [...categories], year: '', groupJoin: 'and', tagLogic: 'or', groups: [] };
 }
 
 export function createFilterGroup(category = '', tags = []) {
